@@ -3844,6 +3844,11 @@ impl App {
                 Command::Collapse => self.collapse(),
                 Command::Play(s) => services::sound::play(s),
                 Command::OpenUrl(u) => shell::open(&u),
+                Command::FocusClaude(w) => {
+                    if !shell::focus_window(w) {
+                        shell::open_claude_app();
+                    }
+                }
                 Command::SetAutostart(on) => {
                     self.st.ui.autostart = Some(on);
                     crate::autostart::report(self.sink.clone(), Some(on));

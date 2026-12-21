@@ -66,6 +66,12 @@ user can leave a session running and get back to it when it needs them, without 
 - **R11.** WHILE the add-on is off THE SYSTEM SHALL not show the tab or the pill and SHALL ignore hook messages.
   - Verified: [x] priority test (add-on off: no pill); tab filtered by `claude_on()`
 
+- **R12.** WHEN the user clicks a session in the Claude tab THE SYSTEM SHALL bring that session's window forward
+  (the terminal or the Claude app, restored if minimized); IF its window isn't known or is gone THEN THE SYSTEM
+  SHALL open the Claude app (`claude://`). The exact terminal tab or chat inside the app is not chosen (revision 3).
+  - Verified: [ ] process chain checked by hand (Claude Code → Claude helper → Claude app with a window); not clicked
+    by hand yet
+
 ## Non-functional requirements
 - Nothing runs at rest: no polling, no file watching, no timer while no session is active. The island only reacts
   to hook messages; a timer for R10 or "how long ago" runs only while a session is known and stops after.
@@ -88,7 +94,7 @@ user can leave a session running and get back to it when it needs them, without 
 - Clicking a session in the list does not switch to its terminal (see Out of scope).
 
 ## Out of scope
-- Bringing the session's terminal or app window to the front, or answering permission prompts from the island.
+- Choosing the exact terminal tab or chat, or answering permission prompts from the island.
 - Showing the session's messages, tool calls, cost or token use.
 - Other agents (Codex, Cursor and so on).
 - Reading Claude Code's transcript files.

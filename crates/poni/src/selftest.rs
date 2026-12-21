@@ -617,7 +617,7 @@ fn seed_claude(st: &mut AppState, scene: Scene) {
         ("3", "api-server", Kind::Waiting, "Claude needs your permission to use Bash", 20.0),
     ];
     for (id, project, kind, detail, ago) in events {
-        st.claude.apply(HookEvent { session: id.into(), project: project.into(), kind, detail: detail.into() }, now - ago);
+        st.claude.apply(HookEvent { session: id.into(), project: project.into(), kind, detail: detail.into(), window: 0 }, now - ago);
     }
 }
 

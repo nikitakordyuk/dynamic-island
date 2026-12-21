@@ -129,6 +129,27 @@ pub fn open_claude_app() {
     });
 }
 
+/// Bring a top-level window forward (restored if minimized). False when it
+/// is gone or hidden. The island has just been clicked, so Windows lets it
+/// hand the foreground on.
+pub fn focus_window(window: u64) -> bool {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{IsIconic, IsWindow, IsWindowVisible, SetForegroundWindow, ShowWindow, SW_RESTORE};
+    if window == 0 {
+        return false;
+    }
+    let h = HWND(window as usize as *mut _);
+    unsafe {
+        if !IsWindow(h).as_bool() || !IsWindowVisible(h).as_bool() {
+            return false;
+        }
+        if IsIconic(h).as_bool() {
+            let _ = ShowWindow(h, SW_RESTORE);
+        }
+        SetForegroundWindow(h).as_bool()
+    }
+}
+
 /// Run a service's own sign-in command in a console window that stays open
 /// after it (`cmd /k`), asynchronously: the AI tab's Sign in. `program` is
 /// an existing absolute path, or a bare name (`claude`) for cmd to find on

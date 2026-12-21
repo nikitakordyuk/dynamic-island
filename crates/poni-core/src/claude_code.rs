@@ -84,6 +84,9 @@ pub struct HookEvent {
     /// The prompt's first line (`Prompt`), the action (`Doing`) or what the
     /// session waits for (`Waiting`); empty otherwise.
     pub detail: String,
+    /// The window the session runs in (a terminal, the Claude app), as a
+    /// number; 0 when unknown. Hook mode finds it on `Start` and `Prompt`.
+    pub window: u64,
 }
 
 fn cut(s: &str, n: usize) -> String {
@@ -166,12 +169,12 @@ pub fn from_hook_input(stdin: &[u8]) -> Option<HookEvent> {
         Kind::Waiting => text("message"),
         _ => String::new(),
     };
-    Some(HookEvent { session: cut(session, SESSION_MAX), project, kind, detail })
+    Some(HookEvent { session: cut(session, SESSION_MAX), project, kind, detail, window: 0 })
 }
 
 /// The message hook mode sends: `{"v":1,"s":…,"p":…,"k":…}`.
 pub fn encode(e: &HookEvent) -> Vec<u8> {
-    json!({"v": 1, "s": e.session, "p": e.project, "k": e.kind.code(), "d": e.detail}).to_string().into_bytes()
+    json!({"v": 1, "s": e.session, "p": e.project, "k": e.kind.code(), "d": e.detail, "w": e.window}).to_string().into_bytes()
 }
 
 /// Read one message; anything else (too long, not ours) is `None`.
@@ -190,7 +193,8 @@ pub fn parse_message(bytes: &[u8]) -> Option<HookEvent> {
     let project = v.get("p").and_then(Value::as_str).unwrap_or("");
     let kind = Kind::from_code(v.get("k")?.as_str()?)?;
     let detail = cut(v.get("d").and_then(Value::as_str).unwrap_or(""), DETAIL_MAX);
-    Some(HookEvent { session: cut(session, SESSION_MAX), project: cut(project, PROJECT_MAX), kind, detail })
+    let window = v.get("w").and_then(Value::as_u64).unwrap_or(0);
+    Some(HookEvent { session: cut(session, SESSION_MAX), project: cut(project, PROJECT_MAX), kind, detail, window })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -209,6 +213,8 @@ pub struct Session {
     pub task: String,
     /// What it does now (working) or waits for (waiting); empty when done.
     pub action: String,
+    /// Its window (`HookEvent::window`); 0 when unknown.
+    pub window: u64,
     pub state: State,
     /// When `state` last changed (the tab's "2 min ago").
     pub changed_at: f64,
@@ -252,9 +258,12 @@ impl Sessions {
             Kind::Stop => State::Done,
         };
         let prev = old.as_ref().map(|s| s.state);
-        let mut s = old.unwrap_or(Session { id: e.session, project: String::new(), task: String::new(), action: String::new(), state, changed_at: now, seen_at: now });
+        let mut s = old.unwrap_or(Session { id: e.session, project: String::new(), task: String::new(), action: String::new(), window: 0, state, changed_at: now, seen_at: now });
         if !e.project.is_empty() {
             s.project = e.project;
+        }
+        if e.window != 0 {
+            s.window = e.window;
         }
         match e.kind {
             Kind::Prompt => {
@@ -452,7 +461,7 @@ mod tests {
     }
 
     fn ev(kind: Kind) -> HookEvent {
-        HookEvent { session: "abc".into(), project: "island".into(), kind, detail: String::new() }
+        HookEvent { session: "abc".into(), project: "island".into(), kind, detail: String::new(), window: 0 }
     }
 
     #[test]
@@ -505,9 +514,9 @@ mod tests {
         for k in [Kind::Start, Kind::Prompt, Kind::Doing, Kind::Tool, Kind::Waiting, Kind::Stop, Kind::End] {
             assert_eq!(parse_message(&encode(&ev(k))), Some(ev(k)));
         }
-        let with = HookEvent { detail: "Editing app.rs".into(), ..ev(Kind::Doing) };
+        let with = HookEvent { detail: "Editing app.rs".into(), window: 0x1_0042, ..ev(Kind::Doing) };
         assert_eq!(parse_message(&encode(&with)), Some(with));
-        let long = HookEvent { session: "é".repeat(500), project: "ж".repeat(500), kind: Kind::Stop, detail: String::new() };
+        let long = HookEvent { session: "é".repeat(500), project: "ж".repeat(500), kind: Kind::Stop, detail: String::new(), window: 0 };
         let back = parse_message(&encode(&from_hook_input(&serde_json::to_vec(&json!({"session_id": long.session, "cwd": long.project, "hook_event_name": "Stop"})).unwrap()).unwrap())).unwrap();
         assert_eq!((back.session.chars().count(), back.project.chars().count()), (SESSION_MAX, PROJECT_MAX));
         for bad in [&b""[..], b"nope", br#"{"s":"a","k":"stop"}"#, br#"{"v":0,"s":"a","k":"stop"}"#, br#"{"v":1,"s":"","k":"stop"}"#, br#"{"v":1,"s":"a","k":"dance"}"#] {
@@ -543,9 +552,13 @@ mod tests {
         // The task is the last prompt; waits name what they wait for.
         s.apply(HookEvent { detail: "fix the cursor".into(), ..ev(Kind::Prompt) }, 7.0);
         s.apply(HookEvent { detail: "Claude needs your permission".into(), ..ev(Kind::Waiting) }, 8.0);
+        assert_eq!(s.list()[0].window, 0);
+        s.apply(HookEvent { window: 77, detail: "fix the cursor".into(), ..ev(Kind::Prompt) }, 7.5);
+        s.apply(HookEvent { detail: "Claude needs your permission".into(), ..ev(Kind::Waiting) }, 8.0);
+        assert_eq!(s.list()[0].window, 77, "a later event without a window keeps it");
         let w = s.waiting();
         assert_eq!((w.0.unwrap().task.as_str(), w.0.unwrap().action.as_str(), w.1), ("fix the cursor", "Claude needs your permission", 1));
-        s.apply(HookEvent { session: "x".into(), project: "other".into(), kind: Kind::Waiting, detail: String::new() }, 9.0);
+        s.apply(HookEvent { session: "x".into(), project: "other".into(), kind: Kind::Waiting, detail: String::new(), window: 0 }, 9.0);
         assert_eq!((s.waiting().0.unwrap().project.as_str(), s.waiting().1), ("other", 2));
     }
 
@@ -553,11 +566,11 @@ mod tests {
     fn latest_first_and_capped() {
         let mut s = Sessions::default();
         for i in 0..(MAX_SESSIONS + 3) {
-            s.apply(HookEvent { session: i.to_string(), project: String::new(), kind: Kind::Prompt, detail: String::new() }, i as f64);
+            s.apply(HookEvent { session: i.to_string(), project: String::new(), kind: Kind::Prompt, detail: String::new(), window: 0 }, i as f64);
         }
         assert_eq!(s.list().len(), MAX_SESSIONS);
         assert_eq!(s.list()[0].id, (MAX_SESSIONS + 2).to_string());
-        s.apply(HookEvent { session: "5".into(), project: String::new(), kind: Kind::Tool, detail: String::new() }, 100.0);
+        s.apply(HookEvent { session: "5".into(), project: String::new(), kind: Kind::Tool, detail: String::new(), window: 0 }, 100.0);
         assert_eq!(s.list()[0].id, "5");
     }
 

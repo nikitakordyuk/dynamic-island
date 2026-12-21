@@ -120,6 +120,9 @@ pub enum Command {
     Play(Sound),
     /// Open a URL in the default browser.
     OpenUrl(String),
+    /// The Claude tab's row: bring the session's window forward (a number,
+    /// `claude_code::Session::window`), or open the Claude app without one.
+    FocusClaude(u64),
     /// Start with Windows on or off (the Settings page's switch).
     SetAutostart(bool),
     /// Request an app's icon for the System page (arrives in `AppState::app_icons`).

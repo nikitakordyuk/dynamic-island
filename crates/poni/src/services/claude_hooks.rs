@@ -82,10 +82,75 @@ fn write(path: &Path, old: &str, new: &str) -> io::Result<()> {
 pub fn hook_main() -> i32 {
     let mut buf = Vec::new();
     let _ = io::stdin().take(STDIN_MAX).read_to_end(&mut buf);
-    if let Some(e) = claude_code::from_hook_input(&buf) {
+    if let Some(mut e) = claude_code::from_hook_input(&buf) {
+        // Its window only on the rare events: a tool call stays quick.
+        if matches!(e.kind, claude_code::Kind::Start | claude_code::Kind::Prompt) {
+            e.window = session_window();
+        }
         send(&claude_code::encode(&e));
     }
     0
+}
+
+/// The window this session runs in: the nearest process up the chain
+/// (Claude Code, its shell, the terminal or the Claude app) that has a
+/// visible top-level window of its own. 0 when none is found (a classic
+/// console, whose window is conhost's).
+fn session_window() -> u64 {
+    use std::collections::HashMap;
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS};
+    let mut parent: HashMap<u32, u32> = HashMap::new();
+    unsafe {
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return 0 };
+        let mut e = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        if Process32FirstW(snap, &mut e).is_ok() {
+            loop {
+                parent.insert(e.th32ProcessID, e.th32ParentProcessID);
+                if Process32NextW(snap, &mut e).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = CloseHandle(snap);
+    }
+    let mut pid = std::process::id();
+    for _ in 0..16 {
+        match parent.get(&pid) {
+            Some(&pp) if pp != 0 && pp != pid => pid = pp,
+            _ => break,
+        }
+        if let Some(w) = window_of(pid) {
+            return w;
+        }
+    }
+    0
+}
+
+/// A visible, unowned, titled top-level window of process `pid`.
+fn window_of(pid: u32) -> Option<u64> {
+    use windows::Win32::Foundation::{BOOL, HWND, LPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindow, GetWindowTextLengthW, GetWindowThreadProcessId, IsWindowVisible, GW_OWNER};
+    struct Find {
+        pid: u32,
+        found: u64,
+    }
+    unsafe extern "system" fn each(h: HWND, lp: LPARAM) -> BOOL {
+        let f = &mut *(lp.0 as *mut Find);
+        let mut owner = 0u32;
+        GetWindowThreadProcessId(h, Some(&mut owner));
+        let unowned = GetWindow(h, GW_OWNER).map_or(true, |o| o.is_invalid());
+        if owner == f.pid && IsWindowVisible(h).as_bool() && unowned && GetWindowTextLengthW(h) > 0 {
+            f.found = h.0 as usize as u64;
+            return BOOL(0);
+        }
+        BOOL(1)
+    }
+    let mut f = Find { pid, found: 0 };
+    unsafe {
+        let _ = EnumWindows(Some(each), LPARAM(&mut f as *mut Find as isize));
+    }
+    (f.found != 0).then_some(f.found)
 }
 
 fn send(bytes: &[u8]) {

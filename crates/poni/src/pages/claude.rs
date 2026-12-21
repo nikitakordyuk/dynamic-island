@@ -2,7 +2,9 @@
 //! (`specs/claude-code-sessions`): one row per known session, the latest
 //! event first: a dot (orange: waiting for you; white: working; dim: done or
 //! quiet), the project, its state and how long ago that changed; under it
-//! the task (the person's last prompt) and what it does now. Sessions
+//! the task (the person's last prompt) and what it does now. A click on a
+//! row brings the session's window forward (the terminal or the Claude
+//! app), or opens the Claude app when its window isn't known. Sessions
 //! come from Claude Code's hooks (`services::claude_hooks`); the island
 //! itself reads nothing for this page.
 
@@ -10,7 +12,8 @@ use crate::gfx::{TextStyle, Weight};
 use crate::icons::Icon;
 use crate::state::AppState;
 use crate::activities::CLAUDE_ORANGE;
-use crate::ui::Ui;
+use crate::commands::Command;
+use crate::ui::{wid_n, Ui};
 use poni_core::claude_code::{Session, State};
 use poni_core::geom::{palette, Point, Rect};
 
@@ -20,6 +23,8 @@ const MAX_ROWS: usize = 4;
 const MORE_H: f32 = 18.0;
 const DOT: f32 = 4.0;
 const TEXT_X: f32 = 22.0;
+/// A row's hover wash reaches this far past its contents (as in Add-ons).
+const ROW_BLEED: f32 = 8.0;
 
 pub fn height(st: &AppState) -> f32 {
     let all = st.claude.list().len();
@@ -60,13 +65,27 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
         super::empty_state(ui, area, Icon::Ai, "No Claude Code sessions yet.", "Start one in a terminal or the Claude app; it shows here.");
         return;
     }
+    let mut open = None;
     for (i, s) in list.iter().take(MAX_ROWS).enumerate() {
-        row(ui, st, s, Rect::new(area.x, area.y + i as f32 * ROW_H, area.w, ROW_H));
+        let r = Rect::new(area.x, area.y + i as f32 * ROW_H, area.w, ROW_H);
+        // The whole row is a button: the session's window comes forward.
+        let resp = ui.button(wid_n("claude.row", i as u64), Rect::new(r.x - ROW_BLEED, r.y, r.w + 2.0 * ROW_BLEED, r.h - 2.0));
+        if resp.hovered {
+            let wash = if resp.pressed { palette::SURFACE_PRESSED } else { palette::SURFACE_HOVER };
+            ui.c.fill_rrect(Rect::new(r.x - ROW_BLEED, r.y - 2.0, r.w + 2.0 * ROW_BLEED, r.h - 2.0), 10.0, wash);
+        }
+        if resp.clicked {
+            open = Some(s.window);
+        }
+        row(ui, st, s, r);
     }
     if list.len() > MAX_ROWS {
         let y = area.y + MAX_ROWS as f32 * ROW_H;
         let text = format!("+{} more", list.len() - MAX_ROWS);
         ui.c.text(&text, Rect::new(area.x + TEXT_X, y, area.w - TEXT_X, MORE_H), &TextStyle::footnote().color(palette::TEXT_DIM));
+    }
+    if let Some(w) = open {
+        st.cmd(Command::FocusClaude(w));
     }
 }
 

@@ -68,6 +68,11 @@ shows notices on state changes. A built-in add-on "Claude Code" installs and rem
    - Settings path: `CLAUDE_CONFIG_DIR\settings.json` when set, else `%USERPROFILE%\.claude\settings.json`.
    - Invalid JSON or a write error: the add-on stays off and its row says "Can't edit ~/.claude/settings.json".
 
+9. **Click a session (R12), revision 3.** On `Start` and `Prompt` only, hook mode walks up its parent processes
+   (ToolHelp snapshot, at most 16 steps) to the first one with a visible, unowned, titled top-level window and sends
+   it as `w`. `Session::window` keeps the latest. A click on a row in `pages/claude.rs` pushes
+   `Command::FocusClaude(window)`; `shell::focus_window` restores and raises it, else `shell::open_claude_app`.
+
 ## File plan
 - `crates/poni-core/src/claude_code.rs` (new): `HookInput`, message encode/parse, `Sessions`, `install_hooks`,
   `remove_hooks`, tests. `lib.rs`: `pub mod claude_code`.
