@@ -1,6 +1,6 @@
 # Requirements: Slim down and rebrand the fork as "Dynamic Island"
 
-Status: Approved (2026-12-21; themes kept except Oyen, per user) · Last updated: 2026-12-21
+Status: Done (manual walk left to the user) · Last updated: 2026-12-21
 
 ## Goal
 Turn the fork of Oyenza Studio 0.2.33 (`nikitakordyuk/dynamic-island`, upstream `lucacadalora/oyenza-studio`)

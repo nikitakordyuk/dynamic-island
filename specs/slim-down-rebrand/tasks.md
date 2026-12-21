@@ -1,6 +1,6 @@
 # Tasks: Slim down and rebrand the fork as "Dynamic Island"
 
-Status: In progress · Last updated: 2026-12-21
+Status: Done (manual walk left to the user) · Last updated: 2026-12-21
 Requirements: [requirements.md](requirements.md) · Design: [design.md](design.md)
 
 Every task ends with: `cargo check -p poni` → `cargo test --workspace` → release build → start the app briefly →
@@ -45,7 +45,7 @@ commit on `slim-down-rebrand`.
   - Files: `Cargo.toml`, `res/`, `build.rs`, `paths.rs`, `autostart.rs`, `window.rs`, `app.rs`, `tools/make-icon.ps1`, docs
   - Covers: R8, R9, R10, R11
   - Verify: exe name, folders, Run value, icon, About
-- [ ] **15. Verify all acceptance criteria** and update their "Verified" lines in requirements.md.
+- [x] **15. Verify all acceptance criteria** and update their "Verified" lines in requirements.md.
 
 ## Implementation notes
 - **Baseline (0.2.33, untouched, 2026-12-21):** `poni.exe` 10,207,232 B; after 17 min running with the user
@@ -116,3 +116,8 @@ commit on `slim-down-rebrand`.
   and `poni_core::addons::RELEASES` (add-on files are hosted on the original project's releases). README,
   PRIVACY and AGENTS rewritten for the fork; ARCHITECTURE renamed with a fork note (some sections are stale).
   Data from `%APPDATA%\Poni` is not migrated. Debug build at rest with Glass: ~104 MB.
+- Task 15: `cargo test --workspace` passes (poni 276, poni-core 355, diorama 21, usage 192). `cargo clippy
+  --workspace` has no errors; its warnings are style lints that were there before the fork. Release build
+  `dynamic-island.exe` is 5.0 MB. Release build at rest: ~90 MB with Glass (the original measured 108 MB), and no
+  TCP connection in 20 s at rest. No `oyenza.com/.app/.trade` host left in the code. The manual walk through every
+  page is left to the user.

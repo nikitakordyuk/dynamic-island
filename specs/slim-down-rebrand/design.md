@@ -1,6 +1,6 @@
 # Design: Slim down and rebrand the fork as "Dynamic Island"
 
-Status: Approved · Last updated: 2026-12-21 · Requirements: [requirements.md](requirements.md)
+Status: Done (manual walk left to the user) · Last updated: 2026-12-21 · Requirements: [requirements.md](requirements.md)
 
 ## Overview
 Remove one feature at a time, compiler-driven: delete the feature's modules, then fix every place the compiler
