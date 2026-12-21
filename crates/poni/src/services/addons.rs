@@ -94,11 +94,6 @@ impl AddonService {
         }
     }
 
-    /// Run `job` on the worker after what it is doing now; returns at once.
-    pub fn run(&self, job: Job) {
-        self.shared.lock().jobs.push(job);
-        self.shared.cv.notify_all();
-    }
 }
 
 impl Drop for AddonService {

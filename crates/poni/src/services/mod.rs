@@ -39,7 +39,6 @@ pub mod notifications;
 pub mod stocks;
 pub mod sysmon;
 pub mod sysstats;
-pub mod update;
 pub mod usage;
 pub mod voice;
 pub mod ws;
@@ -113,12 +112,6 @@ impl Services {
         if let Some(f) = self.fullscreen {
             f.stop();
         }
-    }
-
-    /// Run a one-off download on the add-on thread (the update file).
-    /// False when that thread couldn't start.
-    pub fn run_job(&self, job: addons::Job) -> bool {
-        self.addons.as_ref().map(|a| a.run(job)).is_some()
     }
 
     /// What the Stocks page wants (`pages::stocks::watch`). Its thread starts

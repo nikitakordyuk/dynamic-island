@@ -315,11 +315,11 @@ mod tests {
         st.notice = None;
         set_clock(&mut st, due + 1, 5);
         assert!(r.tick(&mut st, true));
-        // "Update available" stays until it's put away, and gives way.
+        // A notice that stays until it's put away gives way.
         let mut st = state();
         let mut r = Reminder::default();
         r.tick(&mut st, true);
-        st.notify(Icon::Download, palette::BLUE, "Update available", "", f64::INFINITY, Some(NoticeAction::OpenUpdate));
+        st.notify(Icon::Download, palette::BLUE, "Staying notice", "", f64::INFINITY, None);
         set_clock(&mut st, due, 0);
         assert!(r.tick(&mut st, true));
         assert_eq!(st.notice.as_ref().map(|n| n.icon), Some(Icon::Coffee));

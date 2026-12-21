@@ -215,14 +215,6 @@ pub enum Command {
     /// plans, and where a voucher is used), and ask about Pro again as the
     /// person comes back.
     OpenAccount,
-    /// Update to the version the update file offers: install it (Windows,
-    /// once its Setup is downloaded), or its release page or DMG.
-    Update,
-    /// Install it the next time the app starts (Windows).
-    InstallOnNextStart,
-    /// Settings' Check now: read the update file now, as the menu's Check
-    /// for updates… does (`AppState::update.said` takes the answer).
-    CheckForUpdates,
     /// Start/stop the 1 Hz system-stats sampler.
     WantStats(bool),
     /// Start with Windows on or off (the Settings page's switch).

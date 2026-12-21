@@ -19,7 +19,7 @@ commit on `slim-down-rebrand`.
   - Files: `crates/poni/src/mac/`, `main.rs`, `cfg(macos)` code, `crates/poni/Cargo.toml`, `poni-core/src/addons.rs`
   - Covers: R1
   - Verify: build + tests
-- [ ] **4. Remove the author's updates**
+- [x] **4. Remove the author's updates**
   - Files: `updates.rs`, `services/update.rs`, `poni-core/src/update.rs`, `tray.rs`, `pages/settings.rs`, `app.rs`
   - Covers: R4
   - Verify: build + tests; tray menu has no "Check for updates"
@@ -61,3 +61,8 @@ commit on `slim-down-rebrand`.
   Downloader's `ffmpeg.exe` (from the author's `addon-downloader-1` pre-release) is built. Leftover
   `cfg!(target_os = "macos")` branches in shared files are dead code on Windows; they go with their files or in
   the rebrand task. Tests: poni 361, poni-core 582 (−6 Mac media tests), diorama 21, usage 208.
+- Task 4: removed `updates.rs`, `services/update.rs`, `poni_core::update`, `data/update-keys.txt`, the tray's
+  "Update to…/Check for updates…", Settings' Check now and the Update sheet, the Settings window's update row,
+  the update notices and self-test scenes, and the add-on thread's one-off job runner (only updates used it).
+  `poni_core::ielts::b64_decode` got its own copy of the base64 decoder (ielts goes in task 9). `SCENES` is now a
+  slice, so removing scenes needs no count edits. Tests: poni 349, poni-core 569.
