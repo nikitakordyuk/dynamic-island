@@ -1,0 +1,56 @@
+# Tasks: Slim down and rebrand the fork as "Dynamic Island"
+
+Status: In progress · Last updated: 2026-12-21
+Requirements: [requirements.md](requirements.md) · Design: [design.md](design.md)
+
+Every task ends with: `cargo check -p poni` → `cargo test --workspace` → release build → start the app briefly →
+commit on `slim-down-rebrand`.
+
+## Tasks
+- [x] **1. Baseline** — exe size, memory at rest, test results of the untouched code.
+  - Files: `specs/slim-down-rebrand/tasks.md` (notes)
+  - Covers: NFR
+  - Verify: numbers recorded below
+- [x] **2. Repository cleanup** — author workflows, `site/`, `server/`, `installer/`, brand docs, Mac/website tools.
+  - Files: `.github/workflows/`, `site/`, `server/`, `installer/`, `docs/`, `tools/`
+  - Covers: R12
+  - Verify: `git ls-files` review; build still passes
+- [ ] **3. Remove the Mac app**
+  - Files: `crates/poni/src/mac/`, `main.rs`, `cfg(macos)` code, `crates/poni/Cargo.toml`, `poni-core/src/addons.rs`
+  - Covers: R1
+  - Verify: build + tests
+- [ ] **4. Remove the author's updates**
+  - Files: `updates.rs`, `services/update.rs`, `poni-core/src/update.rs`, `tray.rs`, `pages/settings.rs`, `app.rs`
+  - Covers: R4
+  - Verify: build + tests; tray menu has no "Check for updates"
+- [ ] **5. Remove Caffeine**
+  - Covers: R1 · Verify: build + tests
+- [ ] **6. Remove Stocks**
+  - Covers: R1 · Verify: build + tests
+- [ ] **7. Remove the Japanese readings add-on**
+  - Covers: R1 · Verify: build + tests
+- [ ] **8. Remove Prayer times**
+  - Covers: R1 · Verify: build + tests
+- [ ] **9. Remove Health, IELTS and Meeting notes**
+  - Covers: R1 · Verify: build + tests
+- [ ] **10. Remove Today**
+  - Covers: R1 · Verify: build + tests
+- [ ] **11. Remove the Oyenza account, Studio Pro and inference connect; AI tab and Downloader free**
+  - Covers: R1, R3, R7 · Verify: build + tests; AI tab shows Claude limits without sign-in
+- [ ] **12. Remove the paired phone drop (drop.oyenza.com)**
+  - Covers: R3, R5 · Verify: build + tests; LAN phone drop works
+- [ ] **13. Remove the Oyen theme and character; Glass default**
+  - Covers: R2 · Verify: build + tests; theme picker shows 4 themes
+- [ ] **14. Rebrand: identifiers, icon, version info, visible strings, docs, license**
+  - Files: `Cargo.toml`, `res/`, `build.rs`, `paths.rs`, `autostart.rs`, `window.rs`, `app.rs`, `tools/make-icon.ps1`, docs
+  - Covers: R8, R9, R10, R11
+  - Verify: exe name, folders, Run value, icon, About
+- [ ] **15. Verify all acceptance criteria** and update their "Verified" lines in requirements.md.
+
+## Implementation notes
+- **Baseline (0.2.33, untouched, 2026-12-21):** `poni.exe` 10,207,232 B; after 17 min running with the user
+  using it: 108.3 MB working set, 86.0 MB private, 93 s CPU (high for "at rest"; compare after the change).
+  `cargo test --workspace`: poni 361 passed / 6 ignored, poni-core 588 / 1, studio-diorama 21, studio-usage 208.
+- Task 2: `site/` and `tools/make_world_places.py` stay until task 8 (prayer tests read `site/places`).
+  `tools/tokens.py` + `design/` removed (they only fed the website). CI-only smoke/weight scripts removed with
+  the author's CI; `ci.yml` rewritten as one Windows job (test, clippy, notices check, release build).
