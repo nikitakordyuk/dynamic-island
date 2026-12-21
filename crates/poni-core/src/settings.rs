@@ -25,12 +25,11 @@ pub enum IdleStyle {
 #[serde(rename_all = "snake_case")]
 pub enum Theme {
     /// The plain black island.
-    #[default]
     Classic,
-    /// Oyen, the Oyenza cat, lives in the island: he peeks over its edge
-    /// while it rests, bobs to the music and takes Oyen's orange as accent.
-    Oyen,
     /// Liquid glass: the island bends, frosts and tints what's under it.
+    /// The default; a file that names the old Oyen theme reads as Glass.
+    #[default]
+    #[serde(alias = "oyen")]
     Glass,
     /// Pill: the island floats a little below the top edge as a black
     /// capsule, with its own layouts: the time and battery at rest, the song
@@ -184,7 +183,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             settings_version: SETTINGS_VERSION,
-            theme: Theme::Classic,
+            theme: Theme::Glass,
             idle_style: IdleStyle::Clock,
             use_24h: true,
             hover_delay_ms: 220,
@@ -366,12 +365,12 @@ mod tests {
 
 
     #[test]
-    fn theme_defaults_to_classic() {
-        // Files written before themes existed keep the black island.
+    fn theme_defaults_to_glass() {
+        // A file without a theme opens on Glass, and the old Oyen theme reads as Glass.
         let s: Settings = serde_json::from_str(r#"{"idle_style":"eyes"}"#).unwrap();
-        assert_eq!(s.theme, Theme::Classic);
+        assert_eq!(s.theme, Theme::Glass);
         let s: Settings = serde_json::from_str(r#"{"theme":"oyen"}"#).unwrap();
-        assert_eq!(s.theme, Theme::Oyen);
+        assert_eq!(s.theme, Theme::Glass);
         let s: Settings = serde_json::from_str(r#"{"theme":"glass"}"#).unwrap();
         assert_eq!(s.theme, Theme::Glass);
         let s: Settings = serde_json::from_str(r#"{"theme":"pill"}"#).unwrap();
@@ -386,12 +385,11 @@ mod tests {
         // it has its name here, and then the loop below asks for it.
         let name = |t: Theme| match t {
             Theme::Classic => "classic",
-            Theme::Oyen => "oyen",
             Theme::Glass => "glass",
             Theme::Pill => "pill",
             Theme::Diorama => "diorama",
         };
-        for theme in [Theme::Classic, Theme::Oyen, Theme::Glass, Theme::Pill, Theme::Diorama] {
+        for theme in [Theme::Classic, Theme::Glass, Theme::Pill, Theme::Diorama] {
             let s = Settings { theme, ..Settings::default() };
             let j = serde_json::to_string(&s).unwrap();
             assert!(j.contains(&format!(r#""theme":"{}""#, name(theme))), "{theme:?}: {j}");
@@ -430,7 +428,7 @@ mod tests {
     fn files_with_clipboard_history_still_load_and_drop_it() {
         // Files from 0.2.8 and before hold the key: it's ignored, and gone after a save.
         let s = serde_json::from_str::<Settings>(r#"{"settings_version":4,"clipboard_history":true,"theme":"oyen"}"#).unwrap().sanitized();
-        assert_eq!(s.theme, Theme::Oyen);
+        assert_eq!(s.theme, Theme::Glass);
         assert!(!serde_json::to_string(&s).unwrap().contains("clipboard"));
         // A Clipboard start page from before 0.2.7 opens Music.
         let s = serde_json::from_str::<Settings>(r#"{"settings_version":3,"start_page":"clipboard"}"#).unwrap().sanitized();

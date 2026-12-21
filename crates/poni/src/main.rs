@@ -26,7 +26,7 @@ mod gfx;
 mod glass;
 mod icons;
 mod island;
-mod oyen;
+mod brand;
 mod pages;
 mod pill;
 mod paths;

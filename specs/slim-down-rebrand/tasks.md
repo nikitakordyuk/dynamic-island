@@ -39,7 +39,7 @@ commit on `slim-down-rebrand`.
   - Covers: R1, R3, R7 · Verify: build + tests; AI tab shows Claude limits without sign-in
 - [x] **12. Remove the paired phone drop (drop.oyenza.com)**
   - Covers: R3, R5 · Verify: build + tests; LAN phone drop works
-- [ ] **13. Remove the Oyen theme and character; Glass default**
+- [x] **13. Remove the Oyen theme and character; Glass default**
   - Covers: R2 · Verify: build + tests; theme picker shows 4 themes
 - [ ] **14. Rebrand: identifiers, icon, version info, visible strings, docs, license**
   - Files: `Cargo.toml`, `res/`, `build.rs`, `paths.rs`, `autostart.rs`, `window.rs`, `app.rs`, `tools/make-icon.ps1`, docs
@@ -105,3 +105,7 @@ commit on `slim-down-rebrand`.
   Shelf panel's pairing views, `PairCmd`, `PhoneView`). str0m, sha2 and hmac left the dependency tree, with their
   size profiles; notices regenerated. LAN phone drop untouched (its self-test scenes stay). Tests: poni 283,
   poni-core 385.
+- Task 13: Oyen theme and character removed (`poni_core::oyen`, `poni/src/oyen.rs`, OYEN looks, Icon::Oyenza, the
+  Settings window's "Oyenza account" section). Glass is the default; `"oyen"` in settings.json reads as Glass
+  (`serde(alias)`). New `brand.rs` draws a placeholder app mark (lilac pill on a dark tile) until the real icon
+  lands in task 14. Memory at start went from ~80 MB to ~91 MB: Glass keeps a copy of the screen behind the island.
