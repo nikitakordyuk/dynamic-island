@@ -115,8 +115,7 @@ impl Drop for MtaGuard {
 /// Windows keeps an HTTP cache under it: a repeated GET whose answer had no
 /// `Cache-Control` comes back from that cache and never reaches the server
 /// (`cache_tests` below). A server whose answers change sends
-/// `Cache-Control: no-store`, as api.oyenza.app does on every `/island` route
-/// and oyenza.trade on the Stocks routes.
+/// `Cache-Control: no-store`, as api.oyenza.app does on every `/island` route.
 pub struct Client {
     http: HttpClient,
 }

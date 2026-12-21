@@ -144,7 +144,6 @@ fn icon(a: &Addon) -> Icon {
         "script" => Icon::Script,
         "system" => Icon::Gauge,
         "health" => Icon::Steps,
-        "stocks" => Icon::Stocks,
         "notifications" => Icon::Bell,
         "recorder" => Icon::Recorder,
         "downloader" => Icon::Download,
@@ -359,7 +358,7 @@ mod tests {
 
     #[test]
     fn pro_add_ons_show_for_everyone_and_say_what_they_do_without_pro() {
-        use poni_core::addons::{AI_USAGE, DOWNLOADER, IELTS, MEETING_NOTES, STOCKS};
+        use poni_core::addons::{AI_USAGE, DOWNLOADER, IELTS, MEETING_NOTES, SYSTEM};
         let connected = || OyenzaLink::Connected { account: "a\u{2022}\u{2022}\u{2022}@example.com".into() };
         let listed = |st: &AppState, id: &str| rows(st).iter().any(|a| a.id == id);
         let mut st = AppState::new(Settings::default(), Store::default());
@@ -400,10 +399,10 @@ mod tests {
         assert!(!listed(&st, DOWNLOADER.id));
         // A free add-on: listed and on without Pro.
         st.oyenza = Default::default();
-        st.settings.set_addon(STOCKS.id, true);
-        st.addons.insert(STOCKS.id, Status::Ready);
-        assert_eq!(status(&st, &STOCKS), Status::Ready);
-        assert!(listed(&st, STOCKS.id) && !locked(&st, &STOCKS));
+        st.settings.set_addon(SYSTEM.id, true);
+        st.addons.insert(SYSTEM.id, Status::Ready);
+        assert_eq!(status(&st, &SYSTEM), Status::Ready);
+        assert!(listed(&st, SYSTEM.id) && !locked(&st, &SYSTEM));
     }
 
     #[test]

@@ -25,7 +25,7 @@ commit on `slim-down-rebrand`.
   - Verify: build + tests; tray menu has no "Check for updates"
 - [x] **5. Remove Caffeine**
   - Covers: R1 · Verify: build + tests
-- [ ] **6. Remove Stocks**
+- [x] **6. Remove Stocks**
   - Covers: R1 · Verify: build + tests
 - [ ] **7. Remove the Japanese readings add-on**
   - Covers: R1 · Verify: build + tests
@@ -70,3 +70,5 @@ commit on `slim-down-rebrand`.
   and store fields, scenes and tests removed. `addons::ALL` is now a slice. `PageKind::ALL` / `Section::ALL` stay
   fixed-size arrays (slices broke many `into_iter` uses): their lengths are edited per removal.
   `ui::InputLook::Box` is now unused (dead-code warning; cleanup in task 15). Tests: poni 328, poni-core 561.
+- Task 6: Stocks page, worker, `poni_core::stocks`, store field, add-on entry, scenes and tests removed; the
+  add-ons page's "free add-on" test now uses System. No requests to oyenza.trade remain. Tests: poni 325, poni-core 551.
