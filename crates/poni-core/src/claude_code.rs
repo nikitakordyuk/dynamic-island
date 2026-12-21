@@ -20,7 +20,7 @@ pub const MESSAGE_MAX: usize = 2048;
 /// The exe's flag for hook mode; also how our hook entries are recognised.
 pub const HOOK_ARG: &str = "--claude-hook";
 /// The hook events the island listens to.
-pub const EVENTS: [&str; 6] = ["SessionStart", "UserPromptSubmit", "PostToolUse", "Notification", "Stop", "SessionEnd"];
+pub const EVENTS: [&str; 7] = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Notification", "Stop", "SessionEnd"];
 /// A working session with no event for this long counts as idle: an
 /// interrupted turn (Esc) sends no `Stop`.
 pub const IDLE_AFTER: f64 = 20.0 * 60.0;
@@ -31,12 +31,17 @@ pub const FORGET_AFTER: f64 = 6.0 * 3600.0;
 pub const MAX_SESSIONS: usize = 32;
 const PROJECT_MAX: usize = 64;
 const SESSION_MAX: usize = 80;
+/// A task or an action is cut to this many characters.
+const DETAIL_MAX: usize = 100;
 
 /// What a hook event means for its session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Start,
     Prompt,
+    /// A tool is about to run (`PreToolUse`): the session's action.
+    Doing,
+    /// A tool ran (`PostToolUse`): working again after a permission prompt.
     Tool,
     Waiting,
     Stop,
@@ -48,6 +53,7 @@ impl Kind {
         match self {
             Kind::Start => "start",
             Kind::Prompt => "prompt",
+            Kind::Doing => "doing",
             Kind::Tool => "tool",
             Kind::Waiting => "wait",
             Kind::Stop => "stop",
@@ -59,6 +65,7 @@ impl Kind {
         Some(match s {
             "start" => Kind::Start,
             "prompt" => Kind::Prompt,
+            "doing" => Kind::Doing,
             "tool" => Kind::Tool,
             "wait" => Kind::Waiting,
             "stop" => Kind::Stop,
@@ -74,6 +81,9 @@ pub struct HookEvent {
     /// The last part of the session's working folder.
     pub project: String,
     pub kind: Kind,
+    /// The prompt's first line (`Prompt`), the action (`Doing`) or what the
+    /// session waits for (`Waiting`); empty otherwise.
+    pub detail: String,
 }
 
 fn cut(s: &str, n: usize) -> String {
@@ -87,6 +97,42 @@ pub fn project_name(cwd: &str) -> String {
     cut(if name.is_empty() { t } else { name }, PROJECT_MAX)
 }
 
+fn first_line(s: &str) -> String {
+    cut(s.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or(""), DETAIL_MAX)
+}
+
+fn file_name(p: &str) -> &str {
+    p.rsplit(['/', '\\']).next().unwrap_or(p)
+}
+
+fn host(url: &str) -> &str {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    rest.split(['/', '?', '#']).next().unwrap_or(rest)
+}
+
+/// What a session does, from the tool it is about to run: "Editing app.rs",
+/// "Running: Build the app", "Using <tool>".
+pub fn action_of(tool: &str, input: &Value) -> String {
+    let s = |k: &str| input.get(k).and_then(Value::as_str).unwrap_or("").trim();
+    let a = match tool {
+        "Edit" | "MultiEdit" | "Write" => format!("Editing {}", file_name(s("file_path"))),
+        "NotebookEdit" => format!("Editing {}", file_name(s("notebook_path"))),
+        "Read" => format!("Reading {}", file_name(s("file_path"))),
+        "Bash" | "PowerShell" => {
+            let d = s("description");
+            format!("Running: {}", first_line(if d.is_empty() { s("command") } else { d }))
+        }
+        "Grep" | "Glob" => format!("Searching: {}", s("pattern")),
+        "WebFetch" => format!("Fetching {}", host(s("url"))),
+        "WebSearch" => format!("Searching the web: {}", s("query")),
+        "Task" | "Agent" => format!("Running an agent: {}", s("description")),
+        "TodoWrite" => "Updating its plan".to_string(),
+        t if t.starts_with("mcp__") => format!("Using {}", t.rsplit("__").next().unwrap_or(t)),
+        t => format!("Using {t}"),
+    };
+    cut(a.trim_end_matches([':', ' ']), DETAIL_MAX)
+}
+
 /// Read Claude Code's hook input. `None`: an event the island doesn't use
 /// (or not a hook's input at all).
 pub fn from_hook_input(stdin: &[u8]) -> Option<HookEvent> {
@@ -94,7 +140,8 @@ pub fn from_hook_input(stdin: &[u8]) -> Option<HookEvent> {
     let kind = match v.get("hook_event_name")?.as_str()? {
         "SessionStart" => Kind::Start,
         "UserPromptSubmit" => Kind::Prompt,
-        "PreToolUse" | "PostToolUse" => Kind::Tool,
+        "PreToolUse" => Kind::Doing,
+        "PostToolUse" => Kind::Tool,
         "PermissionRequest" => Kind::Waiting,
         "Notification" => match v.get("notification_type").and_then(Value::as_str) {
             Some("permission_prompt" | "elicitation_dialog") => Kind::Waiting,
@@ -112,12 +159,19 @@ pub fn from_hook_input(stdin: &[u8]) -> Option<HookEvent> {
         return None;
     }
     let project = v.get("cwd").and_then(Value::as_str).map(project_name).unwrap_or_default();
-    Some(HookEvent { session: cut(session, SESSION_MAX), project, kind })
+    let text = |k: &str| v.get(k).and_then(Value::as_str).map(first_line).unwrap_or_default();
+    let detail = match kind {
+        Kind::Prompt => text("prompt"),
+        Kind::Doing => action_of(v.get("tool_name").and_then(Value::as_str).unwrap_or(""), v.get("tool_input").unwrap_or(&Value::Null)),
+        Kind::Waiting => text("message"),
+        _ => String::new(),
+    };
+    Some(HookEvent { session: cut(session, SESSION_MAX), project, kind, detail })
 }
 
 /// The message hook mode sends: `{"v":1,"s":…,"p":…,"k":…}`.
 pub fn encode(e: &HookEvent) -> Vec<u8> {
-    json!({"v": 1, "s": e.session, "p": e.project, "k": e.kind.code()}).to_string().into_bytes()
+    json!({"v": 1, "s": e.session, "p": e.project, "k": e.kind.code(), "d": e.detail}).to_string().into_bytes()
 }
 
 /// Read one message; anything else (too long, not ours) is `None`.
@@ -135,7 +189,8 @@ pub fn parse_message(bytes: &[u8]) -> Option<HookEvent> {
     }
     let project = v.get("p").and_then(Value::as_str).unwrap_or("");
     let kind = Kind::from_code(v.get("k")?.as_str()?)?;
-    Some(HookEvent { session: cut(session, SESSION_MAX), project: cut(project, PROJECT_MAX), kind })
+    let detail = cut(v.get("d").and_then(Value::as_str).unwrap_or(""), DETAIL_MAX);
+    Some(HookEvent { session: cut(session, SESSION_MAX), project: cut(project, PROJECT_MAX), kind, detail })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -150,6 +205,10 @@ pub enum State {
 pub struct Session {
     pub id: String,
     pub project: String,
+    /// The person's last prompt, first line.
+    pub task: String,
+    /// What it does now (working) or waits for (waiting); empty when done.
+    pub action: String,
     pub state: State,
     /// When `state` last changed (the tab's "2 min ago").
     pub changed_at: f64,
@@ -188,14 +247,23 @@ impl Sessions {
         let state = match e.kind {
             Kind::End => return Change::None,
             Kind::Start => State::Idle,
-            Kind::Prompt | Kind::Tool => State::Working,
+            Kind::Prompt | Kind::Doing | Kind::Tool => State::Working,
             Kind::Waiting => State::Waiting,
             Kind::Stop => State::Done,
         };
         let prev = old.as_ref().map(|s| s.state);
-        let mut s = old.unwrap_or(Session { id: e.session, project: String::new(), state, changed_at: now, seen_at: now });
+        let mut s = old.unwrap_or(Session { id: e.session, project: String::new(), task: String::new(), action: String::new(), state, changed_at: now, seen_at: now });
         if !e.project.is_empty() {
             s.project = e.project;
+        }
+        match e.kind {
+            Kind::Prompt => {
+                s.task = e.detail;
+                s.action.clear();
+            }
+            Kind::Doing | Kind::Waiting if !e.detail.is_empty() => s.action = e.detail,
+            Kind::Stop | Kind::Start => s.action.clear(),
+            _ => {}
         }
         if prev != Some(state) {
             s.state = state;
@@ -223,6 +291,13 @@ impl Sessions {
 
     pub fn any_waiting(&self) -> bool {
         self.list.iter().any(|s| s.state == State::Waiting)
+    }
+
+    /// The session that waited last (the pill's), and how many wait in all.
+    pub fn waiting(&self) -> (Option<&Session>, usize) {
+        let mut w = self.list.iter().filter(|s| s.state == State::Waiting);
+        let first = w.next();
+        (first, first.map_or(0, |_| 1 + w.count()))
     }
 
     /// The next moment something changes by itself (a working session goes
@@ -339,7 +414,7 @@ pub fn install_hooks(settings: &str, command: &str) -> Result<String, HookError>
     let Value::Object(hooks) = root.entry("hooks").or_insert_with(|| Value::Object(Map::new())) else { return Err(HookError::NotObject) };
     for event in EVENTS {
         let mut group = json!({"hooks": [{"type": "command", "command": command, "timeout": 5}]});
-        if event == "PostToolUse" {
+        if event.ends_with("ToolUse") {
             group["matcher"] = json!("*");
         }
         match hooks.entry(event).or_insert_with(|| Value::Array(Vec::new())) {
@@ -377,13 +452,17 @@ mod tests {
     }
 
     fn ev(kind: Kind) -> HookEvent {
-        HookEvent { session: "abc".into(), project: "island".into(), kind }
+        HookEvent { session: "abc".into(), project: "island".into(), kind, detail: String::new() }
     }
 
     #[test]
     fn reads_hook_input() {
-        assert_eq!(from_hook_input(&input("UserPromptSubmit", r#","prompt":"hi""#)), Some(ev(Kind::Prompt)));
+        assert_eq!(from_hook_input(&input("UserPromptSubmit", r#","prompt":"\n  fix the cursor\nand more""#)).unwrap().detail, "fix the cursor");
         assert_eq!(from_hook_input(&input("PostToolUse", r#","tool_name":"Bash""#)).unwrap().kind, Kind::Tool);
+        let doing = from_hook_input(&input("PreToolUse", r#","tool_name":"Edit","tool_input":{"file_path":"C:\\x\\app.rs"}"#)).unwrap();
+        assert_eq!((doing.kind, doing.detail.as_str()), (Kind::Doing, "Editing app.rs"));
+        let wait = from_hook_input(&input("Notification", r#","notification_type":"permission_prompt","message":"Claude needs your permission to use Bash""#)).unwrap();
+        assert_eq!(wait.detail, "Claude needs your permission to use Bash");
         assert_eq!(from_hook_input(&input("Stop", "")).unwrap().kind, Kind::Stop);
         assert_eq!(from_hook_input(&input("SessionEnd", "")).unwrap().kind, Kind::End);
         assert_eq!(from_hook_input(&input("SessionStart", "")).unwrap().kind, Kind::Start);
@@ -398,6 +477,22 @@ mod tests {
     }
 
     #[test]
+    fn actions_read_well() {
+        let a = |tool: &str, input: Value| action_of(tool, &input);
+        assert_eq!(a("Write", json!({"file_path": "/a/b/main.rs"})), "Editing main.rs");
+        assert_eq!(a("Read", json!({"file_path": "C:\\x\\lib.rs"})), "Reading lib.rs");
+        assert_eq!(a("Bash", json!({"command": "cargo test", "description": "Run the tests"})), "Running: Run the tests");
+        assert_eq!(a("Bash", json!({"command": "cargo test\necho hi"})), "Running: cargo test");
+        assert_eq!(a("Grep", json!({"pattern": "fn main"})), "Searching: fn main");
+        assert_eq!(a("WebFetch", json!({"url": "https://docs.rs/serde/latest"})), "Fetching docs.rs");
+        assert_eq!(a("Task", json!({"description": "Find the bug"})), "Running an agent: Find the bug");
+        assert_eq!(a("TodoWrite", json!({})), "Updating its plan");
+        assert_eq!(a("mcp__github__create_issue", json!({})), "Using create_issue");
+        assert_eq!(a("Bash", Value::Null), "Running");
+        assert_eq!(a("Bash", json!({"command": "x".repeat(300)})).chars().count(), DETAIL_MAX);
+    }
+
+    #[test]
     fn project_is_the_last_folder() {
         assert_eq!(project_name(r"C:\Users\me\code\island\"), "island");
         assert_eq!(project_name("/home/me/app"), "app");
@@ -407,10 +502,12 @@ mod tests {
 
     #[test]
     fn message_round_trip_and_bad_ones() {
-        for k in [Kind::Start, Kind::Prompt, Kind::Tool, Kind::Waiting, Kind::Stop, Kind::End] {
+        for k in [Kind::Start, Kind::Prompt, Kind::Doing, Kind::Tool, Kind::Waiting, Kind::Stop, Kind::End] {
             assert_eq!(parse_message(&encode(&ev(k))), Some(ev(k)));
         }
-        let long = HookEvent { session: "é".repeat(500), project: "ж".repeat(500), kind: Kind::Stop };
+        let with = HookEvent { detail: "Editing app.rs".into(), ..ev(Kind::Doing) };
+        assert_eq!(parse_message(&encode(&with)), Some(with));
+        let long = HookEvent { session: "é".repeat(500), project: "ж".repeat(500), kind: Kind::Stop, detail: String::new() };
         let back = parse_message(&encode(&from_hook_input(&serde_json::to_vec(&json!({"session_id": long.session, "cwd": long.project, "hook_event_name": "Stop"})).unwrap()).unwrap())).unwrap();
         assert_eq!((back.session.chars().count(), back.project.chars().count()), (SESSION_MAX, PROJECT_MAX));
         for bad in [&b""[..], b"nope", br#"{"s":"a","k":"stop"}"#, br#"{"v":0,"s":"a","k":"stop"}"#, br#"{"v":1,"s":"","k":"stop"}"#, br#"{"v":1,"s":"a","k":"dance"}"#] {
@@ -434,22 +531,33 @@ mod tests {
         assert_eq!(s.list()[0].changed_at, 3.0);
         assert_eq!(s.apply(ev(Kind::Tool), 4.0), Change::None);
         assert_eq!(s.list()[0].changed_at, 3.0, "same state keeps its time");
+        assert_eq!(s.waiting().1, 0);
+        s.apply(HookEvent { detail: "Running: tests".into(), ..ev(Kind::Doing) }, 4.5);
+        assert_eq!(s.list()[0].action, "Running: tests");
         assert_eq!(s.apply(ev(Kind::Stop), 5.0), Change::NowDone);
+        assert_eq!(s.list()[0].action, "", "done: no action");
         assert_eq!(s.active(5.0), 0);
         assert_eq!(s.list()[0].project, "island");
         s.apply(ev(Kind::End), 6.0);
         assert!(s.is_empty());
+        // The task is the last prompt; waits name what they wait for.
+        s.apply(HookEvent { detail: "fix the cursor".into(), ..ev(Kind::Prompt) }, 7.0);
+        s.apply(HookEvent { detail: "Claude needs your permission".into(), ..ev(Kind::Waiting) }, 8.0);
+        let w = s.waiting();
+        assert_eq!((w.0.unwrap().task.as_str(), w.0.unwrap().action.as_str(), w.1), ("fix the cursor", "Claude needs your permission", 1));
+        s.apply(HookEvent { session: "x".into(), project: "other".into(), kind: Kind::Waiting, detail: String::new() }, 9.0);
+        assert_eq!((s.waiting().0.unwrap().project.as_str(), s.waiting().1), ("other", 2));
     }
 
     #[test]
     fn latest_first_and_capped() {
         let mut s = Sessions::default();
         for i in 0..(MAX_SESSIONS + 3) {
-            s.apply(HookEvent { session: i.to_string(), project: String::new(), kind: Kind::Prompt }, i as f64);
+            s.apply(HookEvent { session: i.to_string(), project: String::new(), kind: Kind::Prompt, detail: String::new() }, i as f64);
         }
         assert_eq!(s.list().len(), MAX_SESSIONS);
         assert_eq!(s.list()[0].id, (MAX_SESSIONS + 2).to_string());
-        s.apply(HookEvent { session: "5".into(), project: String::new(), kind: Kind::Tool }, 100.0);
+        s.apply(HookEvent { session: "5".into(), project: String::new(), kind: Kind::Tool, detail: String::new() }, 100.0);
         assert_eq!(s.list()[0].id, "5");
     }
 
@@ -486,6 +594,7 @@ mod tests {
             assert!(has_hooks(&out, CMD), "{text:?}");
             let v: Value = serde_json::from_str(&out).unwrap();
             assert_eq!(v["hooks"]["PostToolUse"][0]["matcher"], "*");
+            assert_eq!(v["hooks"]["PreToolUse"][0]["matcher"], "*");
             assert_eq!(v["hooks"]["Stop"][0]["hooks"][0]["timeout"], 5);
             assert_eq!(remove_hooks(&out).unwrap(), "{}\n");
         }

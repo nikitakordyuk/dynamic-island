@@ -1,6 +1,6 @@
 # Requirements: Claude Code sessions on the island
 
-Status: Done (desktop-app sessions and a real permission prompt left to check by hand) · Last updated: 2026-12-22
+Status: Done (revision 2; a real permission prompt left to check by hand) · Last updated: 2026-12-22
 
 ## Goal
 Show on the island what the user's Claude Code sessions are doing (working, waiting for the user, done), so the
@@ -44,21 +44,22 @@ user can leave a session running and get back to it when it needs them, without 
   permission or input THE SYSTEM SHALL count it as waiting; WHEN it stops THE SYSTEM SHALL count it as done; WHEN
   it ends THE SYSTEM SHALL forget it.
   - Verified: [x] `sessions_follow_events`, `reads_hook_input`; real `claude -p` session logged "oyenza-fork finished"
-- **R6.** WHILE at least one session is working or waiting THE SYSTEM SHALL show a Claude pill on the closed
-  island: a Claude mark and the number of active sessions; WHILE any session is waiting the pill SHALL use the
-  accent colour.
-  - Verified: [x] self-test picture `claude-activity`: accent spark and count 2
+- **R6.** WHILE at least one session waits for the user THE SYSTEM SHALL show a Claude pill on the closed island:
+  the Claude mark in Claude orange (#D97757), the waiting session's project in orange, and "+N" when N more
+  sessions wait. WHILE sessions only work THE SYSTEM SHALL show no Claude pill (revision 2).
+  - Verified: [x] `activities::tests::claude_shows_only_while_a_session_waits`; self-test picture `claude-activity` (orange mark, "api-server")
 - **R7.** WHILE a session is waiting THE SYSTEM SHALL show the Claude pill above media and the timer (a recording
-  and the game readout still come first); WHILE sessions are only working THE SYSTEM SHALL show the pill only when
-  no media, timer or recording is live (like downloads).
-  - Verified: [x] `activities::tests::claude_waits_over_music_and_works_under_it`
+  and the game readout still come first); WHEN the user clicks it THE SYSTEM SHALL open the Claude tab.
+  - Verified: [x] same test (game first, answered: gone); click opens the tab in `open_from_press` (not clicked by hand)
 - **R8.** WHEN a session starts waiting THE SYSTEM SHALL show a notice for a few seconds, "Claude is waiting —
   <project>", with no sound; WHEN a session stops THE SYSTEM SHALL show "Claude finished — <project>". The project
   name is the last part of the session's working folder.
   - Verified: [x] fake events and a real session reach `on_claude_message` (log); the notice itself not seen (the island is left out of screen capture)
 - **R9.** WHEN the user opens the island while the add-on is on THE SYSTEM SHALL offer a "Claude" tab listing the
-  known sessions: project name, state (working / waiting / done) and how long ago it last changed.
-  - Verified: [x] self-test picture `page-claude`; `pages::claude::tests::ago_reads_well`
+  known sessions: project name, state (working / waiting / done), how long ago it last changed, the task (the
+  user's last prompt, first line) and what the session does right now (for example "Editing app.rs",
+  "Running: cargo test", or the permission it waits for). All text in English.
+  - Verified: [x] self-test picture `page-claude` (task and action per row); `claude_code::tests::actions_read_well`; real `claude -p` with a Read tool reached the island
 - **R10.** IF a session sends no event for a long time (it was closed without an end event) THEN THE SYSTEM SHALL
   drop it from the count, so the pill never stays on forever.
   - Verified: [x] `quiet_sessions_go_idle_then_away`, priority test (quiet session leaves the pill)
@@ -78,7 +79,7 @@ user can leave a session running and get back to it when it needs them, without 
 ## Assumptions
 - Hooks are the source of truth. Claude Code in the terminal and in the Claude desktop app's Code tab both read
   `~/.claude/settings.json` hooks; to be checked during implementation by a real session.
-- Events used: `UserPromptSubmit`, `PreToolUse` (working), `Notification` (waiting), `Stop` (done), `SessionEnd`
+- Events used: `UserPromptSubmit`, `PreToolUse` and `PostToolUse` (working), `Notification` (waiting), `Stop` (done), `SessionEnd`
   (gone), `SessionStart` (known). Exact names and payload fields are checked against Claude Code's docs in design.
 - The hook command is the island's own exe with a flag (for example `dynamic-island.exe --claude-hook`); if the exe
   moves, switching the add-on off and on again fixes the path.

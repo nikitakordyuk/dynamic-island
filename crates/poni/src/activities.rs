@@ -90,8 +90,10 @@ const RECORDING_LONG_W: f32 = 112.0;
 /// width); the long timer's while the count sits beside the ring.
 const DOWNLOAD_W: f32 = 96.0;
 const DOWNLOAD_MANY_W: f32 = 112.0;
-/// The Claude pill: its mark and the count of active sessions.
-const CLAUDE_W: f32 = 96.0;
+/// The Claude pill's width range, and its "+N" chip.
+const CLAUDE_MIN_W: f32 = 96.0;
+const CLAUDE_MAX_W: f32 = 300.0;
+const CLAUDE_CHIP_W: f32 = 26.0;
 /// The capsule under the download count.
 const COUNT_FILL: Color = Color::white(0.16);
 
@@ -143,8 +145,9 @@ pub fn current_activity(st: &AppState) -> Option<Activity> {
         return Some(Activity::Game);
     }
     // A Claude Code session waiting for the person comes before music and
-    // the timer: it is blocked until they answer.
-    if st.claude_on() && st.claude.any_waiting() {
+    // the timer: it is blocked until they answer. Working sessions never
+    // take the island (their tab shows them).
+    if claude_waiting(st).is_some() {
         return Some(Activity::Claude);
     }
     let media = st.settings.show_media_activity
@@ -158,19 +161,35 @@ pub fn current_activity(st: &AppState) -> Option<Activity> {
         // page has the details, so music and the timer keep the island;
         // they show while nothing else is live.
         _ if downloading(st) => Some(Activity::Download),
-        // Sessions that only work show while nothing else is live.
-        _ if claude_count(st) > 0 => Some(Activity::Claude),
         _ => None,
     }
 }
 
-/// Claude Code sessions working or waiting (0 with its add-on off).
-pub(crate) fn claude_count(st: &AppState) -> usize {
-    if st.claude_on() {
-        st.claude.active(st.now)
-    } else {
-        0
+/// Claude Code's orange: its mark, and a session waiting for the person.
+pub(crate) const CLAUDE_ORANGE: Color = Color::hex(0xD97757);
+/// The waiting project's name on the pill is cut to this many characters.
+const CLAUDE_NAME_MAX: usize = 22;
+
+/// What the Claude pill shows: the project of the session that waited last
+/// (cut with an ellipsis) and how many more wait. `None`: nobody waits, or
+/// the add-on is off.
+pub(crate) fn claude_waiting(st: &AppState) -> Option<(String, usize)> {
+    if !st.claude_on() {
+        return None;
     }
+    let (s, n) = st.claude.waiting();
+    let s = s?;
+    let name = if s.project.is_empty() { "Claude Code" } else { s.project.as_str() };
+    let name = if name.chars().count() > CLAUDE_NAME_MAX { format!("{}\u{2026}", name.chars().take(CLAUDE_NAME_MAX - 1).collect::<String>()) } else { name.to_string() };
+    Some((name, n - 1))
+}
+
+/// The Claude pill's width from its text: `geom` has no canvas, so about
+/// 7.6 DIPs a character of the semibold body type, the mark, and the chip.
+pub(crate) fn claude_w(st: &AppState) -> f32 {
+    let Some((name, more)) = claude_waiting(st) else { return CLAUDE_MIN_W };
+    let chip = if more > 0 { 6.0 + CLAUDE_CHIP_W } else { 0.0 };
+    (38.0 + name.chars().count() as f32 * 7.6 + chip + 14.0).clamp(CLAUDE_MIN_W, CLAUDE_MAX_W)
 }
 
 /// Downloads wait or run (the Downloader add-on).
@@ -275,7 +294,7 @@ pub fn geom(m: &Mode, st: &AppState) -> Geom {
         Mode::Activity(Activity::Game) => Geom::new(if game_temp(st).is_some() { GAME_W } else { GAME_NO_TEMP_W }, 32.0, 15.0),
         Mode::Activity(Activity::Recording) => Geom::new(recording_w(st), 32.0, 15.0),
         Mode::Activity(Activity::Download) => Geom::new(if download_many(st) { DOWNLOAD_MANY_W } else { DOWNLOAD_W }, 32.0, 15.0),
-        Mode::Activity(Activity::Claude) => Geom::new(CLAUDE_W, 32.0, 15.0),
+        Mode::Activity(Activity::Claude) => Geom::new(claude_w(st), 32.0, 15.0),
         Mode::Hud(HudTag::Volume) => Geom::new(316.0, 40.0, 19.0),
         Mode::Hud(HudTag::Charging) | Mode::Hud(HudTag::LowBattery) => Geom::new(300.0, 40.0, 19.0),
         Mode::Hud(HudTag::Bluetooth) => Geom::new(336.0, 46.0, 22.0),
@@ -659,23 +678,36 @@ fn draw_download(ui: &mut Ui, st: &AppState, body: Rect) {
     ui.c.text(&text, Rect::new(body.x + 30.0, body.y, body.w - 30.0 - 14.0, body.h), &ts.color(col));
 }
 
-/// Claude Code sessions, in the timer's place: the mark (the accent while a
-/// session waits for the person) and how many sessions work or wait.
-/// Nothing moves: it repaints only when a hook reports.
+/// A Claude Code session waits for the person: the orange mark, the
+/// project in orange, and "+N" while more wait. Nothing moves: it repaints
+/// only when a hook reports.
 fn draw_claude(ui: &mut Ui, st: &AppState, body: Rect) {
-    let c = Point::new(body.x + 12.0 + 9.0, body.center().y);
-    let mark = if st.claude.any_waiting() { st.accent } else { palette::TEXT };
-    claude_mark(ui, c, 7.5, mark);
-    let ts = TextStyle::body().weight(Weight::Semibold).tabular().right().color(palette::TEXT);
-    ui.c.text(&claude_count(st).to_string(), Rect::new(body.x + 30.0, body.y, body.w - 30.0 - 14.0, body.h), &ts);
+    claude_body(ui, st, body, Point::new(body.x + 12.0 + 9.0, body.center().y), body.x + 38.0, body.right() - 14.0);
 }
 
-/// The Claude mark: an eight-ray spark of radius `r` centred on `c`.
+/// The Claude pill's contents (every theme): the mark centred on `mark`, the
+/// name from `x`, the chip ending at `right`.
+pub(crate) fn claude_body(ui: &mut Ui, st: &AppState, body: Rect, mark: Point, x: f32, right: f32) {
+    let Some((name, more)) = claude_waiting(st) else { return };
+    claude_mark(ui, mark, 8.0, CLAUDE_ORANGE);
+    let mut text_right = right;
+    if more > 0 {
+        let r = Rect::new(right - CLAUDE_CHIP_W, body.center().y - 8.0, CLAUDE_CHIP_W, 16.0);
+        ui.c.fill_rrect(r, 8.0, COUNT_FILL);
+        ui.c.text(&format!("+{more}"), r, &TextStyle::caption().weight(Weight::Semibold).tabular().color(palette::TEXT).center());
+        text_right = r.x - 6.0;
+    }
+    ui.c.text(&name, Rect::new(x, body.y, (text_right - x).max(0.0), body.h), &TextStyle::body().weight(Weight::Semibold).color(CLAUDE_ORANGE));
+}
+
+/// The Claude mark: a twelve-ray spark of radius `r` centred on `c`, its
+/// rays of a few lengths, as Claude's own.
 pub(crate) fn claude_mark(ui: &mut Ui, c: Point, r: f32, color: Color) {
-    for i in 0..4 {
-        let a = i as f32 * std::f32::consts::FRAC_PI_4;
-        let (s, k) = a.sin_cos();
-        ui.c.line(Point::new(c.x - k * r, c.y - s * r), Point::new(c.x + k * r, c.y + s * r), color, 2.0);
+    const LEN: [f32; 12] = [1.0, 0.78, 0.92, 0.8, 0.97, 0.74, 1.0, 0.82, 0.9, 0.76, 0.95, 0.8];
+    for (i, len) in LEN.iter().enumerate() {
+        let (s, k) = (i as f32 * std::f32::consts::PI / 6.0).sin_cos();
+        let inner = r * 0.2;
+        ui.c.line(Point::new(c.x + k * inner, c.y + s * inner), Point::new(c.x + k * r * len, c.y + s * r * len), color, 1.9);
     }
 }
 
@@ -1076,37 +1108,38 @@ mod tests {
     /// A Claude Code session `id` with event `kind`, the add-on on.
     fn claude(st: &mut AppState, id: &str, kind: poni_core::claude_code::Kind) {
         st.addons.insert(poni_core::addons::CLAUDE_CODE.id, poni_core::addons::Status::Ready);
-        st.claude.apply(poni_core::claude_code::HookEvent { session: id.into(), project: "island".into(), kind }, st.now);
+        st.claude.apply(poni_core::claude_code::HookEvent { session: id.into(), project: "island".into(), kind, detail: String::new() }, st.now);
     }
 
     #[test]
-    fn claude_waits_over_music_and_works_under_it() {
+    fn claude_shows_only_while_a_session_waits() {
         use poni_core::claude_code::Kind;
         let mut st = AppState::new(Settings::default(), Store::default());
         claude(&mut st, "a", Kind::Prompt);
-        assert_eq!(current_activity(&st), Some(Activity::Claude));
-        assert_eq!(claude_count(&st), 1);
-        // Working only: music and the timer keep the island.
+        assert_eq!(current_activity(&st), None, "working sessions never take the island");
+        // Waiting: before the music, with the project and how many more wait.
         let mut song = playing(None);
-        claude(&mut song, "a", Kind::Prompt);
-        assert_eq!(current_activity(&song), Some(Activity::Media));
-        // Waiting for the person: before the music.
-        claude(&mut song, "b", Kind::Waiting);
+        claude(&mut song, "a", Kind::Waiting);
         assert_eq!(current_activity(&song), Some(Activity::Claude));
-        assert_eq!(claude_count(&song), 2);
+        assert_eq!(claude_waiting(&song), Some(("island".into(), 0)));
+        claude(&mut song, "b", Kind::Waiting);
+        assert_eq!(claude_waiting(&song).map(|w| w.1), Some(1));
+        assert!(claude_w(&song) > CLAUDE_MIN_W);
         // A recording and a game's readout still come first.
         song.game.active = true;
         assert_eq!(current_activity(&song), Some(Activity::Game));
-        // Done sessions don't hold the island; the add-on off shows nothing.
-        claude(&mut st, "a", Kind::Stop);
+        // Answered (a tool ran), or the add-on off: gone.
+        claude(&mut st, "a", Kind::Waiting);
+        claude(&mut st, "a", Kind::Tool);
         assert_eq!(current_activity(&st), None);
-        claude(&mut st, "a", Kind::Prompt);
+        claude(&mut st, "a", Kind::Waiting);
         st.addons.insert(poni_core::addons::CLAUDE_CODE.id, poni_core::addons::Status::Off);
-        assert_eq!((current_activity(&st), claude_count(&st)), (None, 0));
-        // A working session gone quiet stops showing by itself.
-        st.addons.insert(poni_core::addons::CLAUDE_CODE.id, poni_core::addons::Status::Ready);
-        st.now += poni_core::claude_code::IDLE_AFTER;
         assert_eq!(current_activity(&st), None);
+        // A long name is cut.
+        let mut long = AppState::new(Settings::default(), Store::default());
+        long.addons.insert(poni_core::addons::CLAUDE_CODE.id, poni_core::addons::Status::Ready);
+        long.claude.apply(poni_core::claude_code::HookEvent { session: "l".into(), project: "x".repeat(40), kind: Kind::Waiting, detail: String::new() }, 0.0);
+        assert_eq!(claude_waiting(&long).unwrap().0.chars().count(), CLAUDE_NAME_MAX);
     }
 
     /// A download of `url` added to the list (queued).

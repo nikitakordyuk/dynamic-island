@@ -1,26 +1,30 @@
 //! The Claude tab, while the Claude Code add-on is on
 //! (`specs/claude-code-sessions`): one row per known session, the latest
-//! event first: a dot (accent: waiting for you; white: working; dim: done or
-//! quiet), the project, its state and how long ago that changed. Sessions
+//! event first: a dot (orange: waiting for you; white: working; dim: done or
+//! quiet), the project, its state and how long ago that changed; under it
+//! the task (the person's last prompt) and what it does now. Sessions
 //! come from Claude Code's hooks (`services::claude_hooks`); the island
 //! itself reads nothing for this page.
 
 use crate::gfx::{TextStyle, Weight};
 use crate::icons::Icon;
 use crate::state::AppState;
+use crate::activities::CLAUDE_ORANGE;
 use crate::ui::Ui;
 use poni_core::claude_code::{Session, State};
 use poni_core::geom::{palette, Point, Rect};
 
-const ROW_H: f32 = 34.0;
+const ROW_H: f32 = 54.0;
 const MIN_H: f32 = 120.0;
-const MAX_ROWS: usize = 6;
+const MAX_ROWS: usize = 4;
+const MORE_H: f32 = 18.0;
 const DOT: f32 = 4.0;
 const TEXT_X: f32 = 22.0;
 
 pub fn height(st: &AppState) -> f32 {
-    let n = st.claude.list().len().min(MAX_ROWS);
-    (n as f32 * ROW_H + 8.0).max(MIN_H)
+    let all = st.claude.list().len();
+    let more = if all > MAX_ROWS { MORE_H } else { 0.0 };
+    (all.min(MAX_ROWS) as f32 * ROW_H + more + 4.0).max(MIN_H)
 }
 
 /// "just now", "4 min ago", "2 h ago".
@@ -59,27 +63,47 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
     for (i, s) in list.iter().take(MAX_ROWS).enumerate() {
         row(ui, st, s, Rect::new(area.x, area.y + i as f32 * ROW_H, area.w, ROW_H));
     }
+    if list.len() > MAX_ROWS {
+        let y = area.y + MAX_ROWS as f32 * ROW_H;
+        let text = format!("+{} more", list.len() - MAX_ROWS);
+        ui.c.text(&text, Rect::new(area.x + TEXT_X, y, area.w - TEXT_X, MORE_H), &TextStyle::footnote().color(palette::TEXT_DIM));
+    }
 }
 
 fn row(ui: &mut Ui, st: &AppState, s: &Session, r: Rect) {
     let state = s.shown_state(st.now);
+    let waiting = state == State::Waiting;
     let dot = match state {
-        State::Waiting => st.accent,
+        State::Waiting => CLAUDE_ORANGE,
         State::Working => palette::TEXT,
         State::Done | State::Idle => palette::TEXT_DIM,
     };
-    let cy = r.center().y;
-    ui.c.fill_circle(Point::new(r.x + 8.0, cy), DOT, dot);
+    let line_h = 17.0;
+    let top = r.y + 2.0;
+    ui.c.fill_circle(Point::new(r.x + 8.0, top + line_h / 2.0), DOT, dot);
+    // First line: the project and its state; how long ago on the right.
     let ago_ts = TextStyle::footnote().tabular().right().color(palette::TEXT_DIM);
     let when = ago(st.now - s.changed_at);
     let when_w = ui.c.measure(&when, &ago_ts, 200.0).0.ceil();
-    ui.c.text(&when, Rect::new(r.right() - when_w, r.y, when_w, r.h), &ago_ts);
+    ui.c.text(&when, Rect::new(r.right() - when_w, top, when_w, line_h), &ago_ts);
     let x = r.x + TEXT_X;
     let w = (r.right() - when_w - 12.0 - x).max(0.0);
     let name = if s.project.is_empty() { "Claude Code" } else { &s.project };
-    ui.c.text(name, Rect::new(x, r.y + 2.0, w, r.h / 2.0), &TextStyle::body().weight(Weight::Semibold));
-    let word_color = if state == State::Waiting { st.accent } else { palette::TEXT_DIM };
-    ui.c.text(state_word(state), Rect::new(x, cy, w, r.h / 2.0 - 2.0), &TextStyle::footnote().color(word_color));
+    let name_ts = TextStyle::body().weight(Weight::Semibold);
+    let name_w = ui.c.measure(name, &name_ts, w).0.ceil().min(w);
+    ui.c.text(name, Rect::new(x, top, name_w, line_h), &name_ts);
+    let word_ts = TextStyle::footnote().weight(Weight::Semibold).color(if waiting { CLAUDE_ORANGE } else { palette::TEXT_DIM });
+    ui.c.text(state_word(state), Rect::new(x + name_w + 8.0, top, (w - name_w - 8.0).max(0.0), line_h), &word_ts);
+    // Then the task and what it does now (nothing once done).
+    let mut y = top + line_h;
+    if !s.task.is_empty() {
+        ui.c.text(&s.task, Rect::new(x, y, r.right() - x, 16.0), &TextStyle::footnote().color(palette::TEXT));
+        y += 16.0;
+    }
+    if !s.action.is_empty() && matches!(state, State::Working | State::Waiting) {
+        let col = if waiting { CLAUDE_ORANGE } else { palette::TEXT_DIM };
+        ui.c.text(&s.action, Rect::new(x, y, r.right() - x, 16.0), &TextStyle::footnote().color(col));
+    }
 }
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
 # Design: Claude Code sessions on the island
 
-Status: Done · Last updated: 2026-12-22 · Requirements: [requirements.md](requirements.md)
+Status: Done (revision 2) · Last updated: 2026-12-22 · Requirements: [requirements.md](requirements.md)
 
 ## Overview
 Claude Code runs the island's own exe as a hook (`dynamic-island.exe --claude-hook`). That short-lived process
@@ -22,8 +22,12 @@ shows notices on state changes. A built-in add-on "Claude Code" installs and rem
    (at most 64 KiB), parses it with `poni_core::claude_code::HookInput`, builds a compact message, finds the island
    with `FindWindowW("DynamicIsland.Island")` and sends it with `SendMessageTimeoutW(WM_COPYDATA, SMTO_ABORTIFHUNG,
    500 ms)`. It always exits 0 and prints nothing. The exe is a GUI-subsystem binary, so no console window shows.
-2. **Events (R5).** Hooks registered: `SessionStart`, `UserPromptSubmit`, `PostToolUse`, `Notification`, `Stop`,
-   `SessionEnd`. Mapping:
+2. **Events (R5, R9).** Hooks registered: `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`,
+   `Notification`, `Stop`, `SessionEnd`. Each event carries a short `detail` (100 characters at most): the prompt's
+   first line for `UserPromptSubmit` (the session's task), a phrase built from `tool_name` and `tool_input` for
+   `PreToolUse` (its action: "Editing app.rs", "Reading lib.rs", "Running: <description or command>",
+   "Searching: <pattern>", "Fetching <host>", "Running an agent: <description>", "Updating its plan",
+   "Using <tool>"), and the notification's `message` for a wait ("Claude needs your permission to use Bash"). Mapping:
    - `SessionStart` → known, idle; `UserPromptSubmit`, `PostToolUse` → working (`PostToolUse`, not `PreToolUse`,
      so an approved permission prompt flips the session back to working);
    - `Notification` with `notification_type` `permission_prompt` or `elicitation_dialog` → waiting; other types
@@ -37,17 +41,18 @@ shows notices on state changes. A built-in add-on "Claude Code" installs and rem
 4. **Island state.** `AppState::claude: Sessions`. `AppEvent`-free: the message arrives on the UI thread in the
    window procedure, so `App::on_claude_message` applies it directly (with the same "app is borrowed" queue as the
    recorder). Messages are ignored while the add-on is off (R11).
-5. **Pill (R6, R7).** New `Activity::Claude`. In `current_activity`: after recording and game, a waiting session
-   comes before media and timer; working-only sessions come after downloads' slot rule (only when nothing else is
-   live). Drawing: an eight-ray spark mark (drawn with lines, no new icon file) and the active count in the
-   existing `count_chip`; the mark uses `st.accent` while any session waits, the text colour otherwise. Nothing
-   moves (no spinner), so it costs no frames at rest. `pill/live.rs` gets its width.
+5. **Pill (R6, R7), revision 2.** `Activity::Claude` only while a session waits: after recording and game, before
+   media and timer; working sessions never take the pill. Drawing: a twelve-ray spark (lines, Claude orange
+   #D97757), the latest waiting session's project in the same orange (cut with an ellipsis at 22 characters), and a
+   grey "+N" chip when N more wait. Width from the text length (no canvas in `geom`). A click on it opens the
+   Claude tab (`open_from_press`). Nothing moves, so it costs no frames at rest.
 6. **Notices (R8).** On a change to waiting: `st.notify(Icon, accent, "Claude is waiting", project, 6 s,
    OpenPage(Claude))`; on a change to done: "Claude finished", project, 4 s. No sound. Repeated events for the same
    state don't repeat the notice.
-7. **Tab (R9).** `PageKind::Claude`, shown while the add-on is on (`pages/mod.rs::row`). New `pages/claude.rs`:
-   one row per session, newest change first: a state dot (accent = waiting, text = working, dim = done/idle), the
-   project, the state word and "2 min ago". With no sessions: a short line on how it works. While the page is open
+7. **Tab (R9), revision 2.** `PageKind::Claude`, shown while the add-on is on (`pages/mod.rs::row`).
+   `pages/claude.rs`: one three-line row per session, newest change first: a state dot (orange = waiting, white =
+   working, dim = done/idle), the project, the state word and "2 min ago"; then the task; then the action (while
+   working or waiting). Up to four rows, then "+N more". With no sessions: a short line on how it works. While the page is open
    it repaints once a minute for the "ago" text (next-wake, only while open).
 8. **Add-on and hooks (R1, R2, R3).** `addons::CLAUDE_CODE` (built in, no files). Switching it on or off calls
    `services::claude_hooks::install(exe)` / `remove()` on the UI thread (a few KB of file I/O). The JSON edit is
@@ -84,13 +89,13 @@ shows notices on state changes. A built-in add-on "Claude Code" installs and rem
 // poni_core::claude_code
 pub const COPYDATA_ID: usize = 0x4449_434C;      // "DICL"
 pub const MESSAGE_MAX: usize = 2048;
-pub enum Kind { Start, Prompt, Tool, Waiting, Stop, End }
-pub struct HookEvent { pub session: String, pub project: String, pub kind: Kind }
+pub enum Kind { Start, Prompt, Doing, Tool, Waiting, Stop, End }   // Doing = PreToolUse
+pub struct HookEvent { pub session: String, pub project: String, pub kind: Kind, pub detail: String }
 pub fn from_hook_input(stdin: &[u8]) -> Option<HookEvent>;  // None: an event we don't use
 pub fn encode(e: &HookEvent) -> Vec<u8>;                   // {"v":1,"s":..,"p":..,"k":..}
 pub fn parse_message(bytes: &[u8]) -> Option<HookEvent>;
 pub enum State { Idle, Working, Waiting, Done }
-pub struct Session { pub id: String, pub project: String, pub state: State, pub changed_at: f64 }
+pub struct Session { pub id, pub project, pub task, pub action: String, pub state: State, pub changed_at, pub seen_at: f64 }
 pub enum Change { None, NowWaiting, NowDone }
 impl Sessions {
     pub fn apply(&mut self, e: HookEvent, now: f64) -> Change;

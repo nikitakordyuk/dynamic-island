@@ -1,6 +1,6 @@
 # Tasks: Claude Code sessions on the island
 
-Status: Done · Last updated: 2026-12-22 · Design: [design.md](design.md)
+Status: Done (revision 2) · Last updated: 2026-12-22 · Design: [design.md](design.md)
 
 - [x] **1. Core logic.** `poni-core/src/claude_code.rs`: hook input, message, `Sessions`, `install_hooks`,
   `remove_hooks`, tests; `serde_json` `preserve_order`. (R1–R3, R5, R10) Verify: `cargo test -p poni-core`.
@@ -17,6 +17,9 @@ Status: Done · Last updated: 2026-12-22 · Design: [design.md](design.md)
 - [x] **8. Checks and real sessions.** Workspace tests, clippy, build, smoke; real terminal and desktop-app
   sessions; hook timing; settings diff after off. (all) Verify: notes below.
 
+- [x] **9. Revision 2.** `detail` in events (task, action), `PreToolUse` hook; waiting-only orange pill with the
+  project and "+N", click opens the tab; three-line rows in the tab. (R6, R7, R9) Verify: tests, self-test pictures.
+
 ## Implementation notes
 - Hook mode runs before the log, the mutex and OLE in `main_entry`; about 16 ms a run.
 - `WM_COPYDATA` messages are told apart by `dwData`: `claude_code::COPYDATA_ID` first, then the recorder's.
@@ -28,3 +31,6 @@ Status: Done · Last updated: 2026-12-22 · Design: [design.md](design.md)
 - Real check: add-on on in the user's app settings, hooks in `~/.claude/settings.json` (backup kept), a
   `claude -p` session in the terminal reached the island ("oyenza-fork finished" in poni.log).
 - Not checked: sessions in the Claude desktop app's Code tab, a real permission prompt, switching off on the real file.
+- Revision 2: the installed hooks lacked `PreToolUse`, so the island's start check (`has_hooks`) rewrote them by
+  itself (7 entries now). A session in another project ("dish3d", started outside this conversation) also reached
+  the island, which suggests sessions outside this terminal work too.

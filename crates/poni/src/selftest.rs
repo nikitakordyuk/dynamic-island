@@ -608,8 +608,16 @@ fn seed_claude(st: &mut AppState, scene: Scene) {
         return;
     }
     let now = st.now;
-    for (id, project, kind, ago) in [("1", "website", Kind::Stop, 1500.0), ("2", "dynamic-island", Kind::Prompt, 240.0), ("3", "api-server", Kind::Waiting, 20.0)] {
-        st.claude.apply(HookEvent { session: id.into(), project: project.into(), kind }, now - ago);
+    let events = [
+        ("1", "website", Kind::Prompt, "Make the pricing page work on phones", 1900.0),
+        ("1", "website", Kind::Stop, "", 1500.0),
+        ("2", "dynamic-island", Kind::Prompt, "Show Claude Code sessions on the island", 240.0),
+        ("2", "dynamic-island", Kind::Doing, "Running: Build the release exe", 30.0),
+        ("3", "api-server", Kind::Prompt, "Add rate limiting to the login route", 300.0),
+        ("3", "api-server", Kind::Waiting, "Claude needs your permission to use Bash", 20.0),
+    ];
+    for (id, project, kind, detail, ago) in events {
+        st.claude.apply(HookEvent { session: id.into(), project: project.into(), kind, detail: detail.into() }, now - ago);
     }
 }
 

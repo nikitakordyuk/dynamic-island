@@ -1047,6 +1047,10 @@ impl App {
                 None => {}
             }
         }
+        // The Claude pill (a session waits for the person) opens its tab.
+        if self.mode == Mode::Activity(activities::Activity::Claude) {
+            self.st.page = PageKind::Claude;
+        }
         // The download pill opens on its page.
         if self.mode == Mode::Activity(activities::Activity::Download) {
             self.st.page = PageKind::Downloads;
@@ -2709,7 +2713,7 @@ impl App {
             pinfo!("claude: {project} {}", if change == Change::NowWaiting { "waits" } else { "finished" });
         }
         match change {
-            Change::NowWaiting => self.st.notify(Icon::Ai, self.st.accent, "Claude is waiting", project, 6.0, open),
+            Change::NowWaiting => self.st.notify(Icon::Ai, activities::CLAUDE_ORANGE, "Claude is waiting", project, 6.0, open),
             Change::NowDone => self.st.notify(Icon::Ai, palette::GREEN, "Claude finished", project, 4.0, open),
             Change::None => {}
         }
