@@ -62,7 +62,7 @@ use crate::state::{
     OyenzaState, PhoneAsk, PairedPhone, PhoneDrop, PhoneTransfer, PhoneView, PowerState, PrayerState, SysStats, VolumeState,
 };
 use crate::ui::wid;
-use poni_core::addons::{Status as AddonStatus, DOWNLOADER, HEALTH, IELTS, JAPANESE_READINGS, MEETING_NOTES, PRAYER_TIMES, SCRIPT_READER, SYSTEM};
+use poni_core::addons::{Status as AddonStatus, DOWNLOADER, HEALTH, IELTS, MEETING_NOTES, PRAYER_TIMES, SCRIPT_READER, SYSTEM};
 use poni_core::notifications::NotificationSettings;
 use poni_core::datetime::{days_from_civil, LocalDateTime};
 use poni_core::geom::{palette, Color, Point, Rect};
@@ -1140,10 +1140,6 @@ enum Scene {
     SystemGames,
     /// System page, Games, before the one-time OK.
     SystemGamesAllow,
-    /// Music: a Japanese song whose kanji went unread, offering Japanese readings.
-    JaOffer,
-    /// Music: ...and Japanese readings coming in.
-    JaGetting,
     /// The idle pill in the status bar look (the Pill theme's; the other
     /// themes show the clock).
     IdleStatus,
@@ -1432,8 +1428,6 @@ const SCENES: &[Scene] = &[
     Scene::GameStatsAllow,
     Scene::SystemGames,
     Scene::SystemGamesAllow,
-    Scene::JaOffer,
-    Scene::JaGetting,
     // Appended so the numbers above stay. Every theme runs them; the Pill
     // theme draws the first two its own way.
     Scene::IdleStatus,
@@ -1609,8 +1603,6 @@ impl Scene {
             Scene::GameStatsAllow => "game-stats-allow".into(),
             Scene::SystemGames => "page-system-games".into(),
             Scene::SystemGamesAllow => "page-system-games-allow".into(),
-            Scene::JaOffer => "page-media-ja-offer".into(),
-            Scene::JaGetting => "page-media-ja-getting".into(),
             Scene::IdleStatus => "idle-status".into(),
             Scene::MediaLyric => "media-lyric".into(),
             Scene::LowBatteryHud => "low-battery-hud".into(),
@@ -1699,7 +1691,6 @@ impl Scene {
             | Scene::SystemPowerEstimate => Some(PageKind::System),
             Scene::ShelfPairing | Scene::ShelfPaired | Scene::ShelfPairedPhones => Some(PageKind::Shelf),
             Scene::AddonsDownloading | Scene::AddonsOn | Scene::AddonsOffline | Scene::AddonsFailed => Some(PageKind::Addons),
-            Scene::JaOffer | Scene::JaGetting => Some(PageKind::Media),
             Scene::PrayerPicker | Scene::PrayerPickerWorld | Scene::PrayerWorld | Scene::PrayerMuhammadiyah | Scene::PrayerPickerFollow => Some(PageKind::Prayer),
             Scene::ScriptReading | Scene::ScriptRecorder => Some(PageKind::Script),
             Scene::TodayDay | Scene::TodayNoApps | Scene::TodayTiles | Scene::TodayOff | Scene::TodayPicked => Some(PageKind::Today),
@@ -2933,11 +2924,8 @@ impl SelfTest {
         }
         // PONI_SELFTEST_ANALYZER: "required" (Windows CI) = Windows' own
         // analyzer must work and every line must read, kanji lines included;
-        // "off" = read the song the way a PC without Windows' Japanese reading
-        // data does (Oyenza Studio's own dictionary), every line too; "kana" = the
-        // way 0.1.11 and older read it there (kana lines only), for
-        // before/after pictures. Without it, Wine has no analyzer, so its
-        // lines come from Oyenza Studio's own dictionary.
+        // "kana" = the way a PC without Windows' Japanese reading data reads
+        // it (kana lines only).
         let analyzer = std::env::var("PONI_SELFTEST_ANALYZER").map(|v| v.trim().to_ascii_lowercase()).unwrap_or_default();
         let texts: Vec<&str> = parsed.lines.iter().map(|l| l.text.trim()).collect();
         let japanese = poni_core::romanize::song_script(&texts) == Some(poni_core::romanize::Script::Japanese);
@@ -2945,29 +2933,8 @@ impl SelfTest {
             let works = crate::services::romanize::analyzer_works();
             self.checks.push(check("japanese-analyzer", works.is_ok(), works.err().unwrap_or_else(|| "Windows' analyzer reads Japanese".into())));
         }
-        // PONI_SELFTEST_JA_DICT=<file> (CI passes the repo's copy): Oyen
-        // Poni's own dictionary, put where the Japanese readings add-on keeps
-        // it, so the run reads Japanese the way a PC with the add-on does.
-        if let Ok(src) = std::env::var("PONI_SELFTEST_JA_DICT") {
-            let file = &JAPANESE_READINGS.files[0];
-            let to = crate::services::addons::file_path(&JAPANESE_READINGS, file.name);
-            let placed = fs::read(src.trim()).map_err(|e| format!("{}: {e}", src.trim())).and_then(|b| {
-                if !file.matches(&b) {
-                    return Err(format!("{} bytes, not the dictionary the add-on pins", b.len()));
-                }
-                to.parent().map(fs::create_dir_all).transpose().map_err(|e| e.to_string())?;
-                fs::write(&to, &b).map_err(|e| e.to_string())
-            });
-            self.checks.push(check("ja-readings-file", placed.is_ok(), placed.map_or_else(|e| e, |_| format!("{} in the add-on's folder", file.name))));
-        }
-        let (ruby, wants_ja_readings) = if japanese && analyzer == "off" {
-            let read = crate::services::romanize::own_song(&texts);
-            (read.ruby, read.wants_ja_readings)
-        } else if japanese && analyzer == "kana" {
-            // A PC without Windows' Japanese data or the add-on: kana lines
-            // read, and the Music page offers the add-on.
-            let kana = |t: &str| if poni_core::romanize::needs_roman(t) { poni_core::romanize::japanese_kana_ruby(t).unwrap_or_default() } else { Vec::new() };
-            (texts.iter().map(|t| kana(t)).collect(), true)
+        let ruby = if japanese && analyzer == "kana" {
+            crate::services::romanize::kana_song(&texts).ruby
         } else {
             // Read on a thread in the multithreaded apartment, the way the
             // lyrics worker reads a real song (the UI thread here is
@@ -2980,7 +2947,7 @@ impl SelfTest {
                 .join()
                 .unwrap_or_default()
             });
-            (read.ruby, read.wants_ja_readings)
+            read.ruby
         };
         let lang = self.lyrics_lang.clone().or_else(|| file.as_ref().map(|_| "lrc".to_string()));
         if let Some(lang) = &lang {
@@ -2992,10 +2959,10 @@ impl SelfTest {
             for (line, p) in parsed.lines.iter().zip(&ruby) {
                 crate::pinfo!("selftest: [{lang}] {} -> {}", line.text, read(p));
             }
-            let ok = if matches!(analyzer.as_str(), "required" | "off") { lines_read == needing } else { lines_read > 0 };
+            let ok = if analyzer == "required" { lines_read == needing } else { lines_read > 0 };
             self.checks.push(check("lyrics-pronunciation", ok, format!("{lines_read} of {needing} {lang} lines read in Latin letters")));
         }
-        self.lyrics = LyricsState { track_key: self.track_key.clone(), status: LyricsStatus::Found, lyrics: Some(parsed), source: "Sample".into(), ruby, wants_ja_readings };
+        self.lyrics = LyricsState { track_key: self.track_key.clone(), status: LyricsStatus::Found, lyrics: Some(parsed), source: "Sample".into(), ruby };
 
         seed_tasks(st);
         self.health = Some(sample_health(st));
@@ -3798,11 +3765,6 @@ impl SelfTest {
             _ => AddonStatus::Off,
         };
         st.addons.insert(PRAYER_TIMES.id, addon);
-        let ja = match scene {
-            Scene::JaGetting => AddonStatus::Downloading { done: 1_700_000, total: JAPANESE_READINGS.size() },
-            _ => AddonStatus::Off,
-        };
-        st.addons.insert(JAPANESE_READINGS.id, ja);
         // Script reader: on for the Script page's scenes, off (no tab) elsewhere.
         let script = scene.page() == Some(PageKind::Script);
         st.addons.insert(SCRIPT_READER.id, if script { AddonStatus::Ready } else { AddonStatus::Off });
@@ -3841,9 +3803,6 @@ impl SelfTest {
         }
         // Oyen in the Oyenza tab long since arrived: at rest in every picture.
         st.ui.oyen_tab = Some((crate::oyen::TabMove::Arrive, f64::NEG_INFINITY));
-        if scene.media_playing() {
-            st.lyrics.wants_ja_readings = self.lyrics.wants_ja_readings || matches!(scene, Scene::JaOffer | Scene::JaGetting);
-        }
         seed_prayer(st, scene, until);
         // The Script page: empty, or partway through the sample script.
         st.script = poni_core::script::Reader::default();

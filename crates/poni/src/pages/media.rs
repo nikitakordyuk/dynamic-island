@@ -23,7 +23,6 @@ use crate::gfx::{ts, TextStyle, Weight};
 use crate::icons::Icon;
 use crate::state::{AppState, LyricsState, LyricsStatus, MediaSession, PageUiState};
 use crate::ui::{wid, wid_n, Ui, WidgetId};
-use poni_core::addons;
 use poni_core::datetime::fmt_duration;
 use poni_core::geom::{lerp, palette, Color, Point, Rect};
 use poni_core::lrc::Lyrics;
@@ -108,9 +107,6 @@ const CREDIT_H: f32 = 14.0;
 const CREDIT_GAP: f32 = 4.0;
 /// The credit fades in while the pointer is over the lyrics column.
 const CREDIT_FADE_S: f32 = 0.15;
-/// The Japanese readings offer shrinks to fit the column, to no less than this
-/// of the caption size (beyond that it's cut).
-const OFFER_MIN_SCALE: f32 = 0.85;
 /// Credited when a result doesn't name its source.
 const DEFAULT_SOURCE: &str = "LRCLIB";
 
@@ -448,18 +444,13 @@ fn draw_session(ui: &mut Ui, st: &mut AppState, area: Rect, a: &mut Anim, fr: &F
     // Lyrics.
     let mut open_credit = false;
     let mut synced_shown = false;
-    let mut get_ja_readings = false;
     if show_lyrics {
         let pronounce = st.settings.lyrics_pronunciation;
-        // A Japanese song whose kanji went unread: the readings add-on coming
-        // in (the app switched it on), or offered after a switch-off by hand.
-        let offer = if pronounce && st.lyrics.wants_ja_readings { addons::ja_offer(st.addon(addons::JAPANESE_READINGS.id)) } else { None };
-        let ctx = LyricsCtx { now, pos: lyric_pos, live: playing && has_dur, can_seek: m.can_seek, scale, track_key: &m.track_key, pronounce, offer };
+        let ctx = LyricsCtx { now, pos: lyric_pos, live: playing && has_dur, can_seek: m.can_seek, scale, track_key: &m.track_key, pronounce };
         let out = draw_lyrics(ui, &st.lyrics, &mut st.ui, col, a, fr, &ctx, &mut acts);
         anim |= out.animating;
         synced_shown = out.synced;
         open_credit = out.open_credit;
-        get_ja_readings = out.get_ja_readings;
     }
 
     // Real transitions (a lyric scroll catching up, a press) get full-rate
@@ -477,12 +468,6 @@ fn draw_session(ui: &mut Ui, st: &mut AppState, area: Rect, a: &mut Anim, fr: &F
     if open_credit {
         let url = source_url(lyrics_source(&st.lyrics)).to_string();
         st.cmd(Command::OpenUrl(url));
-    }
-    // The same switch as the Add-ons tab's row: the app downloads it, then
-    // reads the song again.
-    if get_ja_readings {
-        st.settings.set_addon(addons::JAPANESE_READINGS.id, true);
-        st.cmd(Command::SaveSettings);
     }
 }
 
@@ -595,9 +580,6 @@ pub(crate) struct LyricsCtx<'a> {
     pub(crate) track_key: &'a str,
     /// Show the pronunciation pieces (`LyricsState::ruby`) under lines.
     pub(crate) pronounce: bool,
-    /// In the credit's place, always shown: the Japanese readings add-on's
-    /// line (`poni_core::addons::ja_offer`) and whether a click gets it.
-    pub(crate) offer: Option<(String, bool)>,
 }
 
 #[derive(Default)]
@@ -605,8 +587,6 @@ pub(crate) struct LyricsOut {
     pub(crate) animating: bool,
     pub(crate) synced: bool,
     pub(crate) open_credit: bool,
-    /// The offer was clicked: switch the Japanese readings add-on on.
-    pub(crate) get_ja_readings: bool,
 }
 
 enum View<'a> {
@@ -700,9 +680,7 @@ pub(crate) fn draw_lyrics(
         a.credit_k = if target > a.credit_k { (a.credit_k + step).min(target) } else { (a.credit_k - step).max(target) };
         out.animating = true;
     }
-    if let Some((line, click)) = &ctx.offer {
-        out.get_ja_readings = draw_offer(ui, col, line, *click);
-    } else if a.credit_k > 0.0 {
+    if a.credit_k > 0.0 {
         out.open_credit = draw_credit(ui, col, &credit, smoothstep(a.credit_k));
     }
     out
@@ -729,27 +707,6 @@ fn draw_credit(ui: &mut Ui, col: Rect, label: &str, alpha: f32) -> bool {
     resp.clicked
 }
 
-/// The Japanese readings add-on's line where the credit goes, shown while the
-/// song needs it; `click`: it takes a click (returns true when clicked).
-/// Where it's wider than the column (the Mac's font is wider, or the island
-/// narrower) it's set a little smaller, so its end, the size, still shows.
-fn draw_offer(ui: &mut Ui, col: Rect, line: &str, click: bool) -> bool {
-    let mut ts = TextStyle::caption();
-    let full = ui.c.measure(line, &ts, 10_000.0).0;
-    if full > col.w - 2.0 {
-        ts.size *= ((col.w - 2.0) / full).max(OFFER_MIN_SCALE);
-    }
-    let (tw, _) = ui.c.measure(line, &ts, col.w);
-    let r = Rect::new(col.x, col.bottom() - CREDIT_H, (tw + 2.0).min(col.w), CREDIT_H);
-    if !click {
-        ui.c.text(line, r, &ts.color(palette::TEXT_DIM));
-        return false;
-    }
-    let resp = ui.button(wid("media_ja_readings"), r.inset(-6.0, -5.0));
-    let color = if resp.hovered { palette::TEXT } else { palette::TEXT_DIM };
-    ui.c.text(line, r, &ts.color(color));
-    resp.clicked
-}
 
 /// Lyric text style at `size` (wrapped, uniform leading).
 fn lyric_style(size: f32) -> TextStyle {

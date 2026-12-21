@@ -6,16 +6,13 @@
 //! spaces gives the pronunciation line. Punctuation rides on the piece before
 //! it (opening brackets on the piece after) and reads as ASCII in `roman`.
 //! Japanese lines with kanji need readings from a morphological analyzer:
-//! Windows' JapanesePhoneticAnalyzer, passed in as [`JaWord`]s, or, where
-//! Windows has no Japanese data, Oyenza Studio's own dictionary ([`JaDict`]).
+//! Windows' JapanesePhoneticAnalyzer, passed in as [`JaWord`]s.
 
 mod hangul;
-mod ja_dict;
 mod kana;
 mod pinyin;
 mod pinyin_data;
 
-pub use ja_dict::JaDict;
 pub use kana::kana_to_romaji;
 
 /// One piece of a lyric line and how it reads in Latin letters.

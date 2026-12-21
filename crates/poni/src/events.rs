@@ -75,9 +75,7 @@ pub enum AppleMusicStatus {
 #[derive(Clone, Debug)]
 pub enum LyricsResult {
     /// `ruby`: each line's pieces with their readings (empty = none needed).
-    /// `wants_ja_readings`: kanji went unread for want of the Japanese
-    /// readings add-on (`services::romanize::Pronounced`).
-    Found { lyrics: Lyrics, source: String, ruby: Vec<Vec<Ruby>>, wants_ja_readings: bool },
+    Found { lyrics: Lyrics, source: String, ruby: Vec<Vec<Ruby>> },
     /// The song is marked instrumental (no words to show).
     Instrumental,
     NotFound,

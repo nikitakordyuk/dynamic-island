@@ -617,19 +617,6 @@ fn step_min(v: u32, d: i32, lo: u32, hi: u32) -> u32 {
     (v as i64 + d as i64 * by).clamp(lo as i64, hi as i64) as u32
 }
 
-/// `v` moved `d` steps of `by` along their grid (a value between two goes
-/// to the next one that way), kept to `lo..=hi`.
-fn step_on(v: i32, d: i32, by: i32, lo: i32, hi: i32) -> i32 {
-    let below = v.div_euclid(by) * by;
-    let from = if d == 0 {
-        v
-    } else if d < 0 && below != v {
-        below + by
-    } else {
-        below
-    };
-    (from + d * by).clamp(lo, hi)
-}
 
 /// Carry out `act` on the row `key`. Settings save through
 /// `Command::SaveSettings`, as the island's pages save them.
