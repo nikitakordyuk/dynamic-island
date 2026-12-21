@@ -26,7 +26,6 @@ mod gfx;
 mod glass;
 mod icons;
 mod island;
-mod last_call;
 mod oyen;
 mod pages;
 mod pill;

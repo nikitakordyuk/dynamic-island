@@ -23,7 +23,7 @@ commit on `slim-down-rebrand`.
   - Files: `updates.rs`, `services/update.rs`, `poni-core/src/update.rs`, `tray.rs`, `pages/settings.rs`, `app.rs`
   - Covers: R4
   - Verify: build + tests; tray menu has no "Check for updates"
-- [ ] **5. Remove Caffeine**
+- [x] **5. Remove Caffeine**
   - Covers: R1 · Verify: build + tests
 - [ ] **6. Remove Stocks**
   - Covers: R1 · Verify: build + tests
@@ -66,3 +66,7 @@ commit on `slim-down-rebrand`.
   the update notices and self-test scenes, and the add-on thread's one-off job runner (only updates used it).
   `poni_core::ielts::b64_decode` got its own copy of the base64 decoder (ielts goes in task 9). `SCENES` is now a
   slice, so removing scenes needs no count edits. Tests: poni 349, poni-core 569.
+- Task 5: Caffeine page, `poni_core::caffeine`, `last_call.rs` (its reminder), the Settings window section, settings
+  and store fields, scenes and tests removed. `addons::ALL` is now a slice. `PageKind::ALL` / `Section::ALL` stay
+  fixed-size arrays (slices broke many `into_iter` uses): their lengths are edited per removal.
+  `ui::InputLook::Box` is now unused (dead-code warning; cleanup in task 15). Tests: poni 328, poni-core 561.
