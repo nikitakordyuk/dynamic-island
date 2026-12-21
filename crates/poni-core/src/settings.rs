@@ -1,6 +1,5 @@
 //! User settings, stored as JSON next to the data store.
 
-use crate::ielts::Spice;
 use crate::pomodoro::PomodoroConfig;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -99,7 +98,7 @@ pub struct Settings {
     pub hud_power: bool,
     pub hud_bluetooth: bool,
     pub sounds: bool,
-    /// Page shown first when expanding ("media", "today", "health", "shelf", "tasks", "focus", "ai", "oyenza").
+    /// Page shown first when expanding ("media", "today", "shelf", "tasks", "focus", "ai", "oyenza").
     pub start_page: String,
     /// Remember the last page instead of `start_page`.
     pub remember_page: bool,
@@ -137,12 +136,6 @@ pub struct Settings {
     /// Notifications' choices: which apps the island shows, and
     /// whether who it's from and the message show at once.
     pub notifications: crate::notifications::NotificationSettings,
-    /// How Oyen talks on the IELTS page (Sopan, Gaul or Ngegas, the default).
-    pub ielts_spice: Spice,
-    /// Meeting notes' live words (Studio Pro): the meeting's sound also goes
-    /// to Soniox while it is recorded, and the words show as people talk.
-    /// Off until the person turns it on (`poni_core::notes_live`).
-    pub notes_live: bool,
 }
 
 /// What the AI tab shows and whether it gives heads-up notices.
@@ -224,8 +217,6 @@ impl Default for Settings {
             usage: UsageSettings::default(),
             record: RecordSettings::default(),
             notifications: crate::notifications::NotificationSettings::default(),
-            ielts_spice: Spice::default(),
-            notes_live: false,
         }
     }
 }
@@ -246,11 +237,9 @@ impl Settings {
         }
     }
 
-    /// Is the add-on `id` switched on? One taken down for now
-    /// (`addons::TAKEN_DOWN`) never is, whatever the file says; the file
-    /// keeps the choice.
+    /// Is the add-on `id` switched on?
     pub fn addon_on(&self, id: &str) -> bool {
-        !crate::addons::taken_down(id) && self.addons.get(id).copied().unwrap_or(false)
+        self.addons.get(id).copied().unwrap_or(false)
     }
 
     pub fn set_addon(&mut self, id: &str, on: bool) {
@@ -590,16 +579,6 @@ mod tests {
         assert_eq!(back.hidden_tabs, ["today", "future"]);
     }
 
-    #[test]
-    fn ielts_talks_ngegas_until_told_otherwise() {
-        assert_eq!(Settings::default().ielts_spice, Spice::Ngegas);
-        let s: Settings = serde_json::from_str(r#"{"ielts_spice":"gaul"}"#).unwrap();
-        assert_eq!(s.ielts_spice, Spice::Gaul);
-        // A spice from a newer version is the default.
-        let s: Settings = serde_json::from_str(r#"{"ielts_spice":"pedas"}"#).unwrap();
-        assert_eq!(s.ielts_spice, Spice::Ngegas);
-        assert!(serde_json::to_string(&Settings::default()).unwrap().contains(r#""ielts_spice":"ngegas""#));
-    }
 
     #[test]
     fn roundtrip() {

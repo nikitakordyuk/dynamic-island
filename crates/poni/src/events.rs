@@ -5,7 +5,6 @@
 
 use crate::gfx::Image;
 use crate::state::{MediaSession, PowerState, SysStats};
-use poni_core::health::HealthSnapshot;
 use poni_core::lrc::Lyrics;
 use poni_core::agenda;
 use poni_core::oyenza::{Activity, Arrival, Bill, Saved};
@@ -101,9 +100,6 @@ pub enum OyenzaEvent {
     ActivityChecked,
     /// Bills due in the next 30 days, and the server's today (YYYY-MM-DD).
     Bills { today: String, bills: Vec<Bill> },
-    /// The steps the phone sent, for the Health page; None: none to show (off in
-    /// Oyenza on the phone, or a server from before steps).
-    Health(Option<HealthSnapshot>),
     /// The day for the Today page, from the apps switched on in oyenza.app (asked
     /// while the page is on screen).
     Day(agenda::Answer),
@@ -185,15 +181,4 @@ pub enum AppEvent {
     Log(String),
     /// The Glass theme's screen copy has new pixels (or stopped).
     Backdrop,
-    /// The IELTS worker's answer (`services::ielts`).
-    Ielts(Box<poni_core::ielts::Reply>),
-    /// Oyen's clip finished playing, or couldn't play on (`services::voice`).
-    VoiceEnded,
-    /// The microphone stopped mid-answer (`services::mic`): why, for the log.
-    MicFailed(String),
-    /// The meeting being handed over, as it goes (`services::notes`).
-    Notes(Box<poni_core::notes::Reply>),
-    /// The meeting's recording stopped by itself: the longest meeting taken,
-    /// or the disk wouldn't take more (`services::notes`).
-    NotesStopped(poni_core::notes::CaptureIssue),
 }

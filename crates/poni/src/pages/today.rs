@@ -546,7 +546,7 @@ fn day_status(st: &AppState) -> (String, bool) {
     if st.oyenza.agenda_state == AgendaState::Failed {
         return ("Offline".into(), true);
     }
-    (st.oyenza.agenda_unix.map(|at| super::health::updated_text(st, at)).unwrap_or_default(), false)
+    (String::new(), false)
 }
 
 /// A line that says what's wrong, with the way to fix it on its right.

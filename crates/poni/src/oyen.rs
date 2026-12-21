@@ -343,78 +343,13 @@ pub fn tab(c: &mut Canvas, center: Point, w: f32, clip: Rect, now: f64, moved: O
     moving
 }
 
-// ---------------------------------------------------------------- the IELTS page
-
-/// What Oyen does on the IELTS page, as the examiner.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Coach {
-    /// Between turns: a blink now and then, eyes on the pointer while it's
-    /// over the page (`look`, -1 left .. 1 right of him).
-    Rest { look: Option<f32> },
-    /// Saying a line that started at `since` (mono seconds).
-    Talk { since: f64 },
-    /// Listening to the answer: eyes down on the mic under him, his head
-    /// lifting a little with the voice (`level`, 0..1).
-    Listen { level: f32 },
-    /// Thinking the answer over: eyes up, the three dots.
-    Think,
-    /// The band reached the level's target: happy hops from `since`, then rest.
-    Proud { since: f64 },
-    /// Something went wrong: he droops from `since`, and stays down.
-    Sorry { since: f64 },
-    /// Writing (the Notes page, while a meeting's notes are made): eyes down,
-    /// following a pencil along the line, line after line.
-    Write,
-    /// The notes are saved: the ear flips up like a page corner and a tick
-    /// draws itself from `since`, then rest.
-    Logged { since: f64 },
-}
 
 /// Syllables a second while Oyen talks, a phrase's length, and how much of
 /// each phrase he talks (the rest is a breath).
 const TALK_HZ: f64 = 4.2;
 const PHRASE_S: f64 = 1.7;
 const PHRASE_ON: f64 = 0.8;
-/// How far the voice lifts his head while he listens (mark units).
-const LISTEN_LIFT: f64 = 3.0;
-/// How long he's happy about a good band.
-const PROUD_S: f64 = 2.4;
-/// One line of writing, while a meeting's notes are made.
-const WRITE_LINE_S: f64 = 1.6;
 
-/// Oyen on the IELTS page: his whole head `w` DIPs wide, head and ears
-/// centred on `center`. Returns whether he moves by himself (the page keeps
-/// frames coming meanwhile).
-pub fn coach(c: &mut Canvas, center: Point, w: f32, now: f64, what: Coach) -> bool {
-    let eyes = if w * c.scale() <= 32.0 { SMALL_EYES } else { 1.0 };
-    let (frame, moving) = match what {
-        Coach::Rest { look } => rest_eyes(now, false, look, eyes),
-        Coach::Talk { since } => (talk((now - since).max(0.0), eyes), true),
-        Coach::Listen { level } => {
-            let mut f = oyen::frame(Mood::Nulis, 0.0, Input::default(), eyes);
-            f.head = f.head.then(Affine::translation(0.0, -LISTEN_LIFT * level.clamp(0.0, 1.0) as f64));
-            (f, false)
-        }
-        Coach::Think => (oyen::frame(Mood::Think, now.rem_euclid(Mood::Think.loop_secs()), Input::default(), eyes), true),
-        Coach::Proud { since } if now - since < PROUD_S => (oyen::frame(Mood::Happy, (now - since).max(0.0), Input::default(), eyes), true),
-        Coach::Proud { .. } => rest_eyes(now, false, None, eyes),
-        Coach::Sorry { since } => {
-            let t = (now - since).max(0.0);
-            (oyen::frame(Mood::Sad, t, Input::default(), eyes), t < Mood::Sad.loop_secs())
-        }
-        Coach::Write => {
-            // Across the line in 1.6 s, then back to the next one.
-            let line = (now / WRITE_LINE_S).fract();
-            let pencil = Input { pencil: 2.0 * line - 1.0, ..Input::default() };
-            (oyen::frame(Mood::Nulis, now.rem_euclid(Mood::Nulis.loop_secs()), pencil, eyes), true)
-        }
-        Coach::Logged { since } if now - since < Mood::Tercatat.loop_secs() => (oyen::frame(Mood::Tercatat, (now - since).max(0.0), Input::default(), eyes), true),
-        Coach::Logged { .. } => rest_eyes(now, false, None, eyes),
-    };
-    let k = w / MARK_W;
-    draw(c, &frame, Point::new(center.x, center.y + 12.0 * k), k);
-    moving
-}
 
 /// Oyen saying a line, `t` seconds in. He has no mouth (the mark has none),
 /// so his head does the talking: a squash and lift on each syllable, a breath

@@ -10,7 +10,6 @@ use crate::pages::PageKind;
 use poni_core::addons::Status as AddonStatus;
 use poni_core::datetime::LocalDateTime;
 use poni_core::geom::{palette, Color};
-use poni_core::health::HealthSnapshot;
 use poni_core::lrc::Lyrics;
 use poni_core::oyenza::{Activity, Bill, DayPick, Saved, Seen};
 use poni_core::phonedrop::QrMatrix;
@@ -327,12 +326,6 @@ pub struct PageUiState {
     pub downloads: crate::pages::downloads::DownloadsUi,
     /// The AI tab's own state while it shows (`pages::usage`).
     pub usage: crate::pages::usage::UsageUi,
-    /// The Notes page: when the last notes were saved (Oyen's tick), a short
-    /// line beside them until a time ("Copied"), and whether a recording is
-    /// kept on this PC for Try again.
-    pub notes_saved_at: f64,
-    pub notes_note: Option<(String, f64)>,
-    pub notes_kept: bool,
     /// The Pro add-on whose "what it does" page shows on the Add-ons page.
     pub addon_about: Option<&'static str>,
 }
@@ -626,8 +619,6 @@ pub struct AppState {
     pub ui: PageUiState,
     /// System accent colour (falls back to blue).
     pub accent: Color,
-    /// Steps from the person's phone, sent by Oyenza (None until connected).
-    pub health: Option<HealthSnapshot>,
     /// The page currently shown when expanded.
     pub page: PageKind,
     /// When playback went from playing to paused (the pill lingers 30 s).
@@ -676,10 +667,6 @@ pub struct AppState {
     pub notify_can: bool,
     /// The AI tab's readings (its choices: `settings.usage`).
     pub usage: UsageState,
-    /// The IELTS page's session with Oyen (the IELTS add-on).
-    pub ielts: poni_core::ielts::Coach,
-    /// The Notes page's meeting (the Meeting notes add-on).
-    pub notes: poni_core::notes::Taker,
     /// Side effects requested during the frame.
     pub cmds: Vec<Command>,
 }
@@ -697,16 +684,10 @@ impl AppState {
         self.page == PageKind::Script && self.script.active
     }
 
-    /// An IELTS session under way keeps the open island from closing (a
-    /// question, an answer being recorded or on its way), while that page is
-    /// on screen.
-    pub fn ielts_holds_island(&self) -> bool {
-        self.page == PageKind::Ielts && self.ielts.holds()
-    }
 
     /// Something on the page on screen keeps the open island from closing.
     pub fn page_holds_island(&self) -> bool {
-        self.phone_holds_island() || self.script_holds_island() || self.ielts_holds_island()
+        self.phone_holds_island() || self.script_holds_island()
     }
 
     pub fn new(settings: Settings, store: Store) -> Self {
@@ -736,7 +717,6 @@ impl AppState {
             app_icons: HashMap::new(),
             ui: PageUiState::default(),
             accent: palette::BLUE,
-            health: None,
             page,
             media_paused_at: None,
             pinned: false,
@@ -757,8 +737,6 @@ impl AppState {
             notify_access: NotifyAccess::Unknown,
             notify_can: false,
             usage: UsageState::default(),
-            ielts: Default::default(),
-            notes: Default::default(),
             cmds: Vec::new(),
         };
         // A list from a hand-edited file keeps to codes, each once, ten at most.
@@ -770,18 +748,15 @@ impl AppState {
             let on = st.settings.addon_on(a.id);
             st.addons.insert(a.id, if !on { AddonStatus::Off } else if a.downloads() { AddonStatus::Checking } else { AddonStatus::Ready });
         }
-        // Last open on the Script, System, Health, Stocks, IELTS or Notes
+        // Last open on the Script or System
         // page, since switched off, or on a tab since hidden: open on the
         // first tab.
         let off = match st.page {
             PageKind::Script => !st.script_on(),
             PageKind::System => !st.system_on(),
-            PageKind::Health => !st.health_on(),
             PageKind::Downloads => !st.downloader_on(),
             PageKind::Record => !st.record_on(),
             PageKind::Notifications => !st.notifications_on(),
-            PageKind::Ielts => !st.ielts_on(),
-            PageKind::Notes => !st.notes_on(),
             PageKind::Ai => !st.ai_usage_on(),
             p => st.tab_hidden(p),
         };
@@ -839,10 +814,6 @@ impl AppState {
         self.addon(poni_core::addons::SYSTEM.id) == AddonStatus::Ready
     }
 
-    /// The Health add-on is on: the Health tab shows and the steps are asked for.
-    pub fn health_on(&self) -> bool {
-        self.addon(poni_core::addons::HEALTH.id) == AddonStatus::Ready
-    }
 
 
 
@@ -866,11 +837,6 @@ impl AppState {
         p.hideable() && self.settings.hidden_tabs.iter().any(|k| k == p.key())
     }
 
-    /// The IELTS add-on is on, and the server hasn't said the account is
-    /// without Studio Pro: the IELTS tab shows (signed out, its sign-in card).
-    pub fn ielts_on(&self) -> bool {
-        self.addon(poni_core::addons::IELTS.id) == AddonStatus::Ready && self.oyenza.pro != Some(false)
-    }
 
     /// AI usage is on: the AI tab shows and its readers may run. It takes an
     /// account the server says has Studio Pro.
@@ -923,25 +889,11 @@ impl AppState {
         Some(day.map_or_else(|| "Studio Pro".to_string(), |d| format!("Pro until {d}")))
     }
 
-    /// The Meeting notes add-on is on: the Notes tab shows.
-    pub fn notes_on(&self) -> bool {
-        self.addon(poni_core::addons::MEETING_NOTES.id) == AddonStatus::Ready
-    }
 
 
 
 
 
-    /// New steps from the phone (`None`: none to show), kept in memory only,
-    /// never in data.json. Returns today's steps when they just passed the
-    /// goal; the first numbers after start or sign-in only set the baseline
-    /// (`poni_core::health::goal_notice`).
-    pub fn take_health(&mut self, next: Option<HealthSnapshot>) -> Option<u32> {
-        let today = self.local.day_key();
-        let reached = next.as_ref().filter(|n| poni_core::health::goal_notice(self.health.as_ref(), n, &today)).map(|n| n.steps_on(&today));
-        self.health = next;
-        reached
-    }
 
     /// Show `n` now or, while a full-screen app hides the island (`hidden`), keep
     /// it for when the island is back, the way money notices wait
@@ -1101,27 +1053,6 @@ mod tests {
         assert!(st.phone_holds_island(), "a phone waits for an answer");
     }
 
-    #[test]
-    fn the_goal_notice_is_only_for_steps_seen_passing_it() {
-        use poni_core::health::{HealthDay, HealthSource};
-        let mut st = AppState::new(Settings::default(), Store::default());
-        st.local = LocalDateTime { year: 2026, month: 10, day: 24, hour: 15, minute: 20, second: 0 };
-        let snap = |steps: u32| HealthSnapshot {
-            goal: 8000,
-            source: HealthSource::AppleHealth,
-            updated_at: 0,
-            days: vec![HealthDay { date: "2026-10-24".into(), steps, distance_m: None, active_kcal: None }],
-        };
-        // Over the goal in the first numbers after start: a baseline, no notice (a restart never repeats it).
-        assert_eq!(st.take_health(Some(snap(9000))), None);
-        assert_eq!(st.health.as_ref().map(|h| h.steps_on("2026-10-24")), Some(9000));
-        // Off in Oyenza: nothing kept; the numbers after it are a baseline again.
-        assert_eq!(st.take_health(None), None);
-        assert!(st.health.is_none());
-        assert_eq!(st.take_health(Some(snap(7900))), None);
-        assert_eq!(st.take_health(Some(snap(8010))), Some(8010));
-        assert_eq!(st.take_health(Some(snap(8500))), None);
-    }
 
     #[test]
     fn the_goal_notice_waits_while_a_full_screen_app_hides_the_island() {

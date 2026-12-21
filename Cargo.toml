@@ -38,10 +38,6 @@ opt-level = "s"
 opt-level = "s"
 [profile.release.package.is]
 opt-level = "s"
-[profile.release.package.vibrato]
-opt-level = "s"
-[profile.release.package.ruzstd]
-opt-level = "s"
 [profile.release.package.serde_json]
 opt-level = "s"
 [profile.release.package.qrcodegen]

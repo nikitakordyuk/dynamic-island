@@ -373,30 +373,9 @@ pub struct App {
     services: Option<Services>,
     /// The Glass theme's screen copy, light/dark choice and glass.
     glass: crate::glass::Glass,
-    /// The IELTS page's calls, microphone and voice (each only while needed).
-    ielts: services::ielts::Kit,
-    /// Music that played was paused for the IELTS session (it plays again after).
-    ielts_music: bool,
-    /// The IELTS page was on screen at the last tick (the coach is told when it comes and goes).
-    ielts_shown: bool,
-    /// An IELTS session held the island open at the last tick.
-    ielts_held: bool,
-    /// The Notes page's meeting while it is recorded (only then).
-    notes_rec: Option<services::notes::Recording>,
-    /// Its live words (Studio Pro, the person's switch), only then.
-    notes_live: Option<services::notes_live::LiveWords>,
-    /// The meeting's audio once stopped, kept until its notes are saved (or
-    /// it is thrown away), for Try again.
-    notes_take: Option<services::notes::Take>,
-    /// When the meeting being taken down began (local time, for its notes).
-    notes_started: poni_core::datetime::LocalDateTime,
-    /// The self-test's own notes server and key, in place of api.oyenza.app
-    /// and this PC's sign-in.
-    pub(crate) notes_api: Option<(String, String)>,
     /// The self-test runs (for the whole run: `selftest` itself is taken out
-    /// while a step runs), and its IELTS turn is under way.
+    /// while a step runs).
     in_selftest: bool,
-    ielts_turn: bool,
     /// The glass was still changing on the last frame (turning light or dark).
     glass_moving: bool,
     /// Animation time of the last frame (the vblank it was shown on).
@@ -660,17 +639,7 @@ impl App {
             rx,
             services: None,
             glass: crate::glass::Glass::new(services::apps_use_light_theme()),
-            ielts: Default::default(),
-            ielts_music: false,
-            ielts_shown: false,
-            ielts_held: false,
-            notes_rec: None,
-            notes_live: None,
-            notes_take: None,
-            notes_started: Default::default(),
-            notes_api: None,
             in_selftest: selftest.is_some(),
-            ielts_turn: false,
             glass_moving: false,
             last_frame_t: 0.0,
             surface: Surface::default(),
@@ -762,20 +731,10 @@ impl App {
             if self.st.settings.game_stats {
                 self.check_fps();
             }
-            // IELTS is taken down for now (`addons::TAKEN_DOWN`), so the
-            // switch-off that cleared its files never comes: what a session
-            // of an older copy left (a clip, an answer being recorded when
-            // the app was closed) goes here.
-            if poni_core::addons::IELTS.taken_down() {
-                services::ielts::clear_files();
-            }
             // Notifications on: listen if Windows already allows it (its
             // question waits for the page's Allow).
             if self.st.notifications_on() {
                 self.start_notify(false);
-            }
-            if self.st.notes_on() {
-                self.notes_restore();
             }
             self.try_add_tray();
             services::power::register_session(self.helper);
@@ -1559,7 +1518,7 @@ impl App {
                 self.close_settings_window();
                 return;
             }
-            // Add-ons lists IELTS and Meeting notes by the account's Pro, as its tab does.
+            // Add-ons lists the Pro add-ons by the account's Pro.
             if after != before && after == Section::Addons {
                 self.oyenza(OyenzaCmd::CheckPro);
             }
@@ -1946,7 +1905,6 @@ impl App {
             saver: p.saver,
             watching: self.oyenza_watch,
             today: self.today_watch,
-            health: self.st.health_on(),
         }
     }
 
@@ -2060,13 +2018,6 @@ impl App {
             }
             OyenzaEvent::DayFailed => self.st.oyenza.agenda_state = crate::state::AgendaState::Failed,
             OyenzaEvent::Pro { pro, until } => self.st.set_pro(pro, until),
-            // Steps asked for before Health was switched off stay out.
-            OyenzaEvent::Health(next) if self.st.health_on() => {
-                if let Some(steps) = self.st.take_health(next) {
-                    self.steps_notice(steps);
-                }
-            }
-            OyenzaEvent::Health(_) => {}
             OyenzaEvent::NoteSaved(saved) => {
                 let o = &mut self.st.oyenza;
                 o.saving = false;
@@ -2090,9 +2041,6 @@ impl App {
             OyenzaEvent::Disconnected { by_server } => {
                 self.end_sign_in();
                 self.st.oyenza = crate::state::OyenzaState::default();
-                self.st.health = None;
-                // Signed out: an IELTS session ends, and the ladder was the account's.
-                self.ielts_off();
                 let (title, subtitle) =
                     if by_server { ("Oyenza disconnected", "Sign in again in Settings") } else { ("Disconnected from Oyenza", "Sign in again any time in Settings") };
                 self.st.notify(Icon::Unlink, palette::TEXT_DIM, title, subtitle, 6.0, None);
@@ -2176,13 +2124,6 @@ impl App {
         }
     }
 
-    /// The step goal notice. While a full-screen app hides the island it waits
-    /// like a money notice (`AppState::show_or_hold`), and shows when the island
-    /// is back if it isn't old by then.
-    fn steps_notice(&mut self, steps: u32) {
-        let notice = pages::health::goal_notice(steps, self.st.now + oyenza::NOTICE_S);
-        self.st.show_or_hold(notice, self.fullscreen_hidden);
-    }
 
     fn show_held_notice(&mut self, now: f64) {
         if let Some((mut n, at)) = self.st.oyenza.held.take() {
@@ -2275,25 +2216,6 @@ impl App {
             } else {
                 self.stop_notify();
             }
-        }
-        // IELTS off: a session ends, the microphone and voice stop, the files go.
-        let ielts_id = poni_core::addons::IELTS.id;
-        if before.addon_on(ielts_id) && !self.st.settings.addon_on(ielts_id) {
-            self.ielts_off();
-        }
-        // Meeting notes off: a recording stops and its audio goes.
-        let notes_id = poni_core::addons::MEETING_NOTES.id;
-        if before.addon_on(notes_id) && !self.st.settings.addon_on(notes_id) {
-            self.notes_off();
-        }
-        // Health on or off: the Oyenza worker asks for the steps only while
-        // it's on, and off forgets the ones it had.
-        let health_id = poni_core::addons::HEALTH.id;
-        if before.addon_on(health_id) != self.st.settings.addon_on(health_id) {
-            if !self.st.settings.addon_on(health_id) {
-                self.st.health = None;
-            }
-            self.tell_oyenza_activity();
         }
         if before.game_stats != self.st.settings.game_stats {
             if self.st.settings.game_stats && self.st.game.access == FpsAccess::Unknown {
@@ -2632,30 +2554,6 @@ impl App {
             AppEvent::Usage(ev) => self.on_usage(ev),
             AppEvent::Download { id, line } => self.download_line(id, line),
             AppEvent::DownloadEnded { id, ok } => self.download_ended(id, ok),
-            AppEvent::Ielts(reply) => {
-                let fx = self.st.ielts.reply(*reply, now);
-                self.ielts_do(fx);
-            }
-            // A stopped clip's late report doesn't end the one playing now.
-            AppEvent::VoiceEnded if !self.ielts.voice.playing() => {
-                let failed = self.ielts.voice.failed();
-                self.ielts.voice.stop();
-                // A clip that couldn't play shows its words for their reading time.
-                let fx = if failed { self.st.ielts.voice_failed(now) } else { self.st.ielts.voice_ended(now) };
-                self.ielts_do(fx);
-            }
-            AppEvent::VoiceEnded => {}
-            AppEvent::Notes(reply) => self.notes_reply(*reply),
-            AppEvent::NotesStopped(issue) => {
-                pwarn!("notes: the recording stopped by itself ({issue:?})");
-                self.notes_stop();
-            }
-            AppEvent::MicFailed(why) => {
-                pwarn!("ielts: the microphone failed ({why})");
-                let issue = self.ielts.mic_failed();
-                let fx = self.st.ielts.mic_failed(issue);
-                self.ielts_do(fx);
-            }
             AppEvent::Log(s) => pinfo!("{s}"),
         }
         if let Some(before) = media_before {
@@ -2714,11 +2612,9 @@ impl App {
             }
             if self.st.page == PageKind::Oyenza {
                 self.oyenza(OyenzaCmd::Refresh);
-            } else if self.st.page == PageKind::Health {
-                self.oyenza(OyenzaCmd::RefreshHealth);
             } else if self.st.page == PageKind::Notifications {
                 self.notify_cmd(NotifyCmd::Check);
-            } else if matches!(self.st.page, PageKind::Notes | PageKind::Ielts | PageKind::Addons | PageKind::Ai) {
+            } else if matches!(self.st.page, PageKind::Addons | PageKind::Ai) {
                 self.oyenza(OyenzaCmd::CheckPro);
             }
         }
@@ -3481,17 +3377,12 @@ impl App {
         if let Some(ended) = self.st.pomodoro.tick(now) {
             pages::focus::on_phase_ended(&mut self.st, ended);
         }
-        self.ielts_tick();
-        self.notes_tick();
         self.script_tick();
-        // System, Health, AI usage, IELTS or Downloader switched off: its tab is gone.
+        // System, AI usage or Downloader switched off: its tab is gone.
         let gone = match self.st.page {
             PageKind::System => !self.st.system_on(),
-            PageKind::Health => !self.st.health_on(),
             PageKind::Downloads => !self.st.downloader_on(),
             PageKind::Notifications => !self.st.notifications_on(),
-            PageKind::Ielts => !self.st.ielts_on(),
-            PageKind::Notes => !self.st.notes_on(),
             PageKind::Ai => !self.st.ai_usage_on(),
             _ => false,
         };
@@ -4059,322 +3950,6 @@ impl App {
         pinfo!("notice: inline action {a:?} done");
     }
 
-    // ------------------------------------------------------------ IELTS
-
-    /// The IELTS page's coach, each frame: told when the page comes and goes
-    /// (a tab switch, the island closing, the PC locked or the display off,
-    /// a full-screen app), ticked for its clock, fed the microphone's level.
-    /// The worker goes once the page is closed and nothing is in flight.
-    fn ielts_tick(&mut self) {
-        if !self.ielts_live() {
-            return;
-        }
-        let now = self.st.now;
-        let signed_in = matches!(self.st.oyenza.link, OyenzaLink::Connected { .. });
-        let shown = self.expanded && self.st.page == PageKind::Ielts && self.st.ielts_on() && signed_in && !self.locked && !self.display_off && !self.fullscreen_hidden;
-        if shown != self.ielts_shown {
-            self.ielts_shown = shown;
-            let fx = self.st.ielts.show(shown, now);
-            self.ielts_do(fx);
-        }
-        if shown {
-            let fx = self.st.ielts.tick(now);
-            self.ielts_do(fx);
-        }
-        if self.ielts.recording() {
-            self.st.ielts.meter = self.ielts.level();
-        }
-        self.ielts.retry_deletes();
-        if !shown {
-            self.ielts.rest();
-        }
-        let held = self.st.ielts_holds_island();
-        if self.ielts_held && !held {
-            self.maybe_schedule_collapse();
-        }
-        self.ielts_held = held;
-    }
-
-    /// The self-test pictures the IELTS page from made-up states: the coach
-    /// runs only in the app, and in the self-test's own one-turn run.
-    fn ielts_live(&self) -> bool {
-        !self.in_selftest || self.ielts_turn
-    }
-
-    /// A press on the IELTS page.
-    fn ielts_cmd(&mut self, c: crate::commands::IeltsCmd) {
-        use crate::commands::IeltsCmd;
-        let now = self.st.now;
-        let fx = match c {
-            IeltsCmd::Start => self.st.ielts.start(self.st.settings.ielts_spice),
-            IeltsCmd::Mic => self.st.ielts.tap(now),
-            IeltsCmd::Skip => self.st.ielts.skip(),
-            IeltsCmd::Quit => self.st.ielts.quit(now),
-            IeltsCmd::Retry => self.st.ielts.retry(now),
-        };
-        if c == IeltsCmd::Start && self.st.ielts.phase == poni_core::ielts::Phase::Starting {
-            // A new session: whatever an earlier one left behind goes first.
-            self.ielts.voice.stop();
-            services::ielts::clear_files();
-        }
-        self.ielts_do(fx);
-    }
-
-    /// Carry out what the coach asked for, in order; what an effect brings
-    /// back from the coach (a clip that won't play, a recording that
-    /// stopped) runs before the rest.
-    fn ielts_do(&mut self, fx: Vec<poni_core::ielts::Effect>) {
-        use poni_core::ielts::Effect;
-        if !self.ielts_live() {
-            // The self-test's made-up states ask for nothing.
-            return;
-        }
-        let mut todo: std::collections::VecDeque<Effect> = fx.into();
-        while let Some(e) = todo.pop_front() {
-            let now = self.st.now;
-            let more = match e {
-                Effect::Call(c) => {
-                    self.ielts.call(c, &self.sink);
-                    Vec::new()
-                }
-                Effect::Play(path) => match self.ielts.voice.play(&path, &self.sink) {
-                    Ok(()) => Vec::new(),
-                    Err(err) => {
-                        pwarn!("ielts: a clip didn't play ({err})");
-                        self.st.ielts.voice_failed(now)
-                    }
-                },
-                Effect::StopVoice => {
-                    self.ielts.voice.stop();
-                    Vec::new()
-                }
-                Effect::Record => match self.ielts.record(&self.sink) {
-                    Ok(()) => Vec::new(),
-                    Err(issue) => self.st.ielts.mic_failed(issue),
-                },
-                Effect::StopRecord => match self.ielts.stop_record() {
-                    Ok((wav, secs)) => self.st.ielts.recorded(wav, secs, now),
-                    Err(issue) => self.st.ielts.mic_failed(issue),
-                },
-                Effect::DropRecord => {
-                    self.ielts.drop_record();
-                    Vec::new()
-                }
-                Effect::Delete(path) => {
-                    self.ielts.delete(path);
-                    Vec::new()
-                }
-                Effect::PauseMusic => {
-                    // Once a session: music played back by hand stays playing.
-                    if !self.ielts_music && self.st.media.as_ref().is_some_and(|m| m.is_playing()) {
-                        self.st.media_cmd(MediaCmd::PlayPause);
-                        self.ielts_music = true;
-                    }
-                    Vec::new()
-                }
-                Effect::ResumeMusic => {
-                    if std::mem::take(&mut self.ielts_music) && self.st.media.as_ref().is_some_and(|m| !m.is_playing()) {
-                        self.st.media_cmd(MediaCmd::PlayPause);
-                    }
-                    Vec::new()
-                }
-            };
-            for m in more.into_iter().rev() {
-                todo.push_front(m);
-            }
-        }
-    }
-
-    /// The add-on switched off, or signed out: the session ends (the server
-    /// is told), nothing of it keeps running, and its files go.
-    fn ielts_off(&mut self) {
-        use poni_core::ielts::{Call, Effect};
-        let now = self.st.now;
-        // Everything Udahan does but read the ladder again.
-        let fx = self.st.ielts.quit(now).into_iter().filter(|e| *e != Effect::Call(Call::Me)).collect();
-        self.ielts_do(fx);
-        self.ielts.close();
-        self.st.ielts = Default::default();
-        self.ielts_shown = false;
-    }
-
-    // ------------------------------------------------------------ Meeting notes
-
-    /// Each frame while a meeting is recorded: how loud each source is, for
-    /// Oyen's head and the page's bars.
-    fn notes_tick(&mut self) {
-        if let Some(r) = &self.notes_rec {
-            (self.st.notes.mic, self.st.notes.pc) = r.levels();
-        }
-        if let Some((state, words)) = self.notes_live.as_mut().and_then(|l| l.changed()) {
-            (self.st.notes.live, self.st.notes.words) = (Some(state), words);
-        }
-    }
-
-    /// A press on the Notes page.
-    fn notes_cmd(&mut self, c: crate::commands::NotesCmd) {
-        use crate::commands::NotesCmd;
-        let now = self.st.now;
-        match c {
-            NotesCmd::Start => self.notes_start(),
-            NotesCmd::Stop => self.notes_stop(),
-            NotesCmd::Retry => self.notes_send(None),
-            NotesCmd::Discard => {
-                self.notes_take = None;
-                self.st.ui.notes_kept = false;
-                services::notes::clear_audio(None);
-                self.st.notes.reset();
-                pinfo!("notes: the kept recording was thrown away");
-            }
-            NotesCmd::Done => self.st.notes.reset(),
-            NotesCmd::Live(on) => {
-                self.st.settings.notes_live = on;
-                self.save_settings();
-            }
-            NotesCmd::Open => {
-                if let Some(last) = &self.st.notes.last {
-                    crate::shell::open(&last.file);
-                }
-            }
-            NotesCmd::Folder => {
-                let dir = crate::paths::notes_dir();
-                let _ = std::fs::create_dir_all(&dir);
-                crate::shell::open(&dir.to_string_lossy());
-            }
-            NotesCmd::Copy => {
-                if let Some(last) = &self.st.notes.last {
-                    let md = poni_core::notes::markdown(&last.notes, &last.started, false);
-                    services::clipboard::set_text(self.hwnd, &md);
-                    self.st.ui.notes_note = Some(("Copied".into(), now + 2.0));
-                }
-            }
-        }
-    }
-
-    /// Take notes: the microphone and the PC's sound start recording.
-    fn notes_start(&mut self) {
-        // Studio Pro only: the page shows its Pro card instead of the button.
-        if self.notes_rec.is_some() || self.st.notes.live() || self.notes_take.is_some() || self.st.studio_pro() == Some(false) {
-            return;
-        }
-        // Whatever an earlier meeting left (the app closed on it) goes first.
-        services::notes::clear_audio(None);
-        let now = self.st.now;
-        let started = self.st.local;
-        match services::notes::Recording::start(&crate::paths::notes_audio_dir(), &started, &self.sink) {
-            Ok((rec, mic, pc)) => {
-                pinfo!("notes: listening (microphone {}, the PC's sound {})", if mic { "on" } else { "off" }, if pc { "on" } else { "off" });
-                self.notes_started = started;
-                self.st.notes.started(now, mic, pc);
-                // Live words, when the person turned them on: the server says whether they're offered.
-                if self.st.settings.notes_live {
-                    self.notes_live = services::notes_live::LiveWords::start(services::notes_live::Setup::new(self.notes_api.clone(), poni_core::notes::Lang::Auto));
-                    if let Some(l) = &self.notes_live {
-                        rec.feed(l.feed());
-                        self.st.notes.live = Some(Default::default());
-                    }
-                }
-                self.notes_rec = Some(rec);
-            }
-            Err(issue) => {
-                pwarn!("notes: no recording ({issue:?})");
-                self.st.ui.notes_kept = false;
-                self.st.notes.failed(poni_core::notes::Problem::Capture(issue));
-            }
-        }
-    }
-
-    /// Stop: the meeting is over, its notes get written.
-    fn notes_stop(&mut self) {
-        use poni_core::notes::{CaptureIssue, Problem};
-        let Some(rec) = self.notes_rec.take() else { return };
-        // Thrown away below unless the meeting is handed over.
-        let live = self.notes_live.take();
-        match rec.stop() {
-            Ok(take) if take.secs >= 1.0 && !take.parts.is_empty() => {
-                self.notes_take = Some(take);
-                self.st.ui.notes_kept = true;
-                self.notes_send(live);
-            }
-            Ok(take) => {
-                let _ = std::fs::remove_dir_all(&take.dir);
-                self.st.ui.notes_kept = false;
-                self.st.notes.failed(Problem::NothingHeard);
-            }
-            Err(issue) => {
-                self.st.ui.notes_kept = false;
-                self.st.notes.failed(Problem::Capture(if issue == CaptureIssue::MicDenied { issue } else { CaptureIssue::Failed }));
-            }
-        }
-    }
-
-    /// Hand the kept meeting over (again, for Try again: as audio), with its
-    /// live words when it had them.
-    fn notes_send(&mut self, live: Option<services::notes_live::LiveWords>) {
-        let Some(take) = self.notes_take.clone() else { return };
-        self.st.notes.stopped(take.parts.len() as u32, take.secs);
-        // Heard live: nothing to send but the words, so Oyen is writing already
-        // (if the words turn out not to be whole, the parts going up show instead).
-        if live.is_some() {
-            self.st.notes.reply(poni_core::notes::Reply::Writing, self.st.now);
-        }
-        let job = services::notes::Job { take, started: self.notes_started, lang: poni_core::notes::Lang::Auto, api: self.notes_api.clone(), out: crate::paths::notes_dir(), live };
-        services::notes::send(job, &self.sink);
-    }
-
-    /// The meeting on its way: how far, the notes saved, or what went wrong.
-    /// With the island closed, the end of it shows as a notice.
-    fn notes_reply(&mut self, r: poni_core::notes::Reply) {
-        use poni_core::notes::Reply;
-        if !self.st.notes_on() {
-            return;
-        }
-        let now = self.st.now;
-        let end = match &r {
-            Reply::Saved(s) => Some(("Your notes are ready".to_string(), s.notes.title.clone(), true)),
-            Reply::Failed(p) => Some((p.title().to_string(), "Open Notes to try again".to_string(), false)),
-            _ => None,
-        };
-        let saved = matches!(r, Reply::Saved(_));
-        self.st.notes.reply(r, now);
-        if saved {
-            self.notes_take = None;
-            self.st.ui.notes_kept = false;
-            self.st.ui.notes_saved_at = now;
-        }
-        if let Some((title, subtitle, good)) = end {
-            if !(self.expanded && self.st.page == PageKind::Notes) {
-                let color = if good { crate::oyen::ORANGE } else { palette::TEXT_DIM };
-                self.st.notify(Icon::Notes, color, title, subtitle, 8.0, Some(crate::state::NoticeAction::OpenPage(PageKind::Notes)));
-            }
-        }
-    }
-
-    /// A meeting the app closed on before its notes were saved: its
-    /// recording waits on the page for Write it up or Throw away.
-    fn notes_restore(&mut self) {
-        if let Some((take, started)) = services::notes::kept() {
-            pinfo!("notes: a meeting of {:.0} s from before wasn't written up; it's kept", take.secs);
-            self.notes_started = started;
-            self.st.notes.secs = take.secs;
-            self.notes_take = Some(take);
-            self.st.ui.notes_kept = true;
-            self.st.notes.failed(poni_core::notes::Problem::Unfinished);
-        }
-    }
-
-    /// The add-on switched off: a recording stops, its audio goes, and the
-    /// page forgets the meeting.
-    fn notes_off(&mut self) {
-        drop(self.notes_live.take());
-        drop(self.notes_rec.take());
-        self.notes_take = None;
-        services::notes::clear_audio(None);
-        self.st.notes = Default::default();
-        self.st.ui.notes_kept = false;
-    }
-
-
     fn set_page(&mut self, p: PageKind) {
         if p != self.st.page {
             self.st.page = p;
@@ -4395,11 +3970,9 @@ impl App {
             }
             if p == PageKind::Oyenza {
                 self.oyenza(OyenzaCmd::Refresh);
-            } else if p == PageKind::Health {
-                self.oyenza(OyenzaCmd::RefreshHealth);
             } else if p == PageKind::Notifications {
                 self.notify_cmd(NotifyCmd::Check);
-            } else if matches!(p, PageKind::Notes | PageKind::Ielts | PageKind::Addons | PageKind::Ai) {
+            } else if matches!(p, PageKind::Addons | PageKind::Ai) {
                 self.oyenza(OyenzaCmd::CheckPro);
             }
         }
@@ -4513,8 +4086,6 @@ impl App {
                 Command::Pair(c) => self.pair_cmd(c),
                 Command::Oyenza(c) => self.oyenza(c),
                 Command::Usage(c) => self.usage_cmd(c),
-                Command::Ielts(c) => self.ielts_cmd(c),
-                Command::Notes(c) => self.notes_cmd(c),
                 Command::Download(c) => self.download_cmd(c),
                 Command::Notify(c) => self.notify_cmd(c),
             }
@@ -4946,70 +4517,6 @@ impl App {
         }
     }
 
-    /// Self-test, the IELTS turn: calls go to `base` with `key`, the
-    /// recording is `stand_in`, and the IELTS page is open, signed in.
-    pub fn selftest_ielts_begin(&mut self, base: String, key: String, stand_in: PathBuf) {
-        // A kit of its own: no worker from before, and calls go to the run's server.
-        self.ielts = Default::default();
-        self.ielts_turn = true;
-        self.ielts.api = Some((base, key));
-        self.ielts.stand_in = Some(stand_in);
-        self.st.ielts = Default::default();
-        self.st.oyenza = Default::default();
-        self.st.oyenza.link = OyenzaLink::Connected { account: "s\u{2022}\u{2022}\u{2022}@example.com".into() };
-        self.st.settings.set_addon(poni_core::addons::IELTS.id, true);
-        self.st.addons.insert(poni_core::addons::IELTS.id, AddonStatus::Ready);
-        self.st.notice = None;
-        self.st.hud = None;
-        self.st.page = PageKind::Ielts;
-        self.ielts_shown = false;
-        self.selftest_set_expanded(true);
-    }
-
-    /// Self-test, the IELTS turn: a press on the page.
-    pub fn selftest_ielts(&mut self, c: crate::commands::IeltsCmd) {
-        self.st.now = clock::mono();
-        self.ielts_cmd(c);
-        self.request_frame();
-    }
-
-    /// Self-test, the IELTS turn: the files its session left (none, once
-    /// every clip and answer was used and deleted).
-    pub fn selftest_ielts_files(&mut self) -> usize {
-        self.ielts.retry_deletes();
-        std::fs::read_dir(paths::ielts_dir()).map(|d| d.count()).unwrap_or(0)
-    }
-
-    /// Self-test, the IELTS turn is over: nothing of it stays.
-    /// The self-test's notes turn: a made-up meeting (`take`) handed over to
-    /// the run's own server with its own key.
-    pub fn selftest_notes_begin(&mut self, base: String, key: String, take: services::notes::Take) {
-        self.notes_api = Some((base, key));
-        self.st.settings.set_addon(poni_core::addons::MEETING_NOTES.id, true);
-        self.st.addons.insert(poni_core::addons::MEETING_NOTES.id, AddonStatus::Ready);
-        self.st.notes = Default::default();
-        self.notes_started = poni_core::datetime::LocalDateTime { year: 2026, month: 10, day: 29, hour: 14, minute: 5, second: 0 };
-        self.notes_take = Some(take);
-        self.st.ui.notes_kept = true;
-        self.notes_send(None);
-    }
-
-    pub fn selftest_notes_end(&mut self) {
-        self.notes_off();
-        self.notes_api = None;
-        self.st.settings.set_addon(poni_core::addons::MEETING_NOTES.id, false);
-        self.st.addons.insert(poni_core::addons::MEETING_NOTES.id, AddonStatus::Off);
-    }
-
-    pub fn selftest_ielts_end(&mut self) {
-        self.ielts_off();
-        self.ielts_turn = false;
-        self.ielts = Default::default();
-        self.st.settings.set_addon(poni_core::addons::IELTS.id, false);
-        self.st.addons.insert(poni_core::addons::IELTS.id, AddonStatus::Off);
-        self.st.oyenza = Default::default();
-        self.st.page = PageKind::ALL[0];
-    }
 
     /// At rest: outline settled, mode current, no page switch or outgoing fade.
     /// The Settings window is open.

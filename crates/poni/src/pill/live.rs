@@ -79,7 +79,7 @@ fn capsule(w: f32) -> Geom {
 pub fn geom(a: Activity, st: &AppState) -> Option<Geom> {
     let w = match a {
         // Oyen's head, listening or writing, is the same pill in every theme.
-        Activity::Media | Activity::Notes => return None,
+        Activity::Media => return None,
         Activity::Timer if long_countdown(st) => TIMER_LONG_W,
         Activity::Timer => TIMER_W,
         Activity::MediaTimer => MEDIA_TIMER_W,
@@ -94,7 +94,7 @@ pub fn geom(a: Activity, st: &AppState) -> Option<Geom> {
 
 pub fn draw(ui: &mut Ui, st: &mut AppState, a: Activity, body: Rect) -> bool {
     match a {
-        Activity::Media | Activity::Notes => return false,
+        Activity::Media => return false,
         Activity::Timer => draw_timer(ui, st, body),
         Activity::MediaTimer => draw_media_timer(ui, st, body),
         Activity::Game => draw_game(ui, st, body),

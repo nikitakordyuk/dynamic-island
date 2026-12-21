@@ -99,10 +99,6 @@ impl Addon {
         ALL.iter().copied().find(|a| a.id == id)
     }
 
-    /// Taken down for now ([`TAKEN_DOWN`]): not offered, never on.
-    pub fn taken_down(&self) -> bool {
-        taken_down(self.id)
-    }
 
     /// Whether it has files to download. One without (Script reader) is
     /// already in the app: the switch only shows or hides it, and the
@@ -145,22 +141,6 @@ pub const SYSTEM: Addon = Addon {
     id: "system",
     title: "System",
     blurb: "Live CPU, GPU, memory, drives, network and power, and the apps using them.",
-    mac_blurb: None,
-    tag: "",
-    files: &[],
-    pro: false,
-};
-
-/// Health: the Health page, today's steps against the goal and the week,
-/// which Oyenza on the phone sends once signed in (Apple Health or Health
-/// Connect). A tab for everyone up to 0.2.8; an add-on, off, in the versions
-/// after it, like System. Its code is in the app, so there is nothing to
-/// download. Off, there is no Health tab and the Oyenza worker never asks
-/// for the steps.
-pub const HEALTH: Addon = Addon {
-    id: "health",
-    title: "Health",
-    blurb: "Your steps from Oyenza on your phone: today against your goal, and your week.",
     mac_blurb: None,
     tag: "",
     files: &[],
@@ -247,64 +227,8 @@ pub const AI_USAGE: Addon = Addon {
     pro: true,
 };
 
-/// IELTS: Oyen's IELTS Speaking coach, the IELTS page (`crate::ielts`):
-/// Oyen asks the questions out loud, listens to the answers through the
-/// microphone and gives a band score, through the Oyenza account. Its code
-/// is in the app, so there is nothing to download. Off, there is no IELTS
-/// tab, and nothing of it runs: no microphone, no player, no calls. Part of
-/// Studio Pro: it switches on only for an account the server says has Pro,
-/// and its tab goes once the server says an account hasn't.
-///
-/// Taken down for now ([`TAKEN_DOWN`]): not on the Add-ons page, never on.
-pub const IELTS: Addon = Addon {
-    id: "ielts",
-    title: "IELTS",
-    blurb: "Practise IELTS Speaking out loud: Oyen asks, listens and gives you a band.",
-    mac_blurb: None,
-    tag: "",
-    files: &[],
-    pro: true,
-};
-
-/// Meeting notes: the Notes page (`crate::notes`). One click and Oyen listens
-/// to the microphone and the computer's own sound (a call in Meet, Zoom,
-/// Teams; on a Mac through a Core Audio tap, macOS 14.2 and later), then the
-/// Oyenza account writes the notes. Its code is in the
-/// app, so there is nothing to download. Off, there is no Notes tab and
-/// nothing of it runs: no recording, no calls. Part of Studio Pro: the page
-/// records only for an account the server says has Pro, and the server
-/// writes notes only for one.
-pub const MEETING_NOTES: Addon = Addon {
-    id: "notes",
-    title: "Meeting notes",
-    blurb: "One click and Oyen listens to your meeting, Meet, Zoom or Teams, and writes the notes.",
-    mac_blurb: None,
-    tag: "",
-    files: &[],
-    pro: true,
-};
-
 /// Every add-on, in the order the Add-ons page lists them.
-pub const ALL: &[&Addon] = &[&SCRIPT_READER, &SYSTEM, &HEALTH, &SCREEN_RECORDER, &AI_USAGE, &MEETING_NOTES, &IELTS, &DOWNLOADER];
-
-/// Add-ons taken down for now. Their code stays in the app, asleep: one
-/// isn't on the Add-ons page and never counts as switched on
-/// ([`Settings::addon_on`]), so it has no tab and nothing of it runs.
-/// settings.json keeps what the person chose, so one that comes back comes
-/// back as they left it.
-///
-/// IELTS: the maintainer took the coach down on 5 Dec 2026, after 0.2.32,
-/// until it's mature. To bring one back, take it off this list and put it
-/// back on the landing page (`site/index.html`), in the README and in the
-/// Mac app's microphone line (`installer/mac/Info.plist`).
-pub const TAKEN_DOWN: [&Addon; 1] = [&IELTS];
-
-/// Whether the add-on `id` is taken down for now ([`TAKEN_DOWN`]).
-pub fn taken_down(id: &str) -> bool {
-    TAKEN_DOWN.iter().any(|a| a.id == id)
-}
-
-
+pub const ALL: &[&Addon] = &[&SCRIPT_READER, &SYSTEM, &SCREEN_RECORDER, &AI_USAGE, &DOWNLOADER];
 
 /// Where an add-on stands, as the Add-ons page shows it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -388,28 +312,11 @@ mod tests {
     }
 
     #[test]
-    fn pro_is_ai_usage_meeting_notes_ielts_and_the_downloader() {
+    fn pro_is_ai_usage_and_the_downloader() {
         let pro: Vec<&str> = ALL.iter().filter(|a| a.pro).map(|a| a.id).collect();
-        assert_eq!(pro, vec!["ai", "notes", "ielts", "downloader"]);
+        assert_eq!(pro, vec!["ai", "downloader"]);
     }
 
-    #[test]
-    fn ielts_is_taken_down_for_now_and_keeps_the_persons_choice() {
-        let down: Vec<&str> = ALL.iter().filter(|a| a.taken_down()).map(|a| a.id).collect();
-        assert_eq!(down, ["ielts"], "the others stay");
-        assert!(taken_down("ielts") && !taken_down("notes") && !taken_down("no such add-on"));
-        // Switched on before it went: it reads as off, next to one that stays on.
-        let mut s = Settings::default();
-        s.set_addon(IELTS.id, true);
-        s.set_addon(MEETING_NOTES.id, true);
-        assert!(!s.addon_on(IELTS.id), "never on while it's down");
-        assert!(s.addon_on(MEETING_NOTES.id));
-        // The file keeps the choice, for the day it comes back.
-        let saved = serde_json::to_string(&s).unwrap();
-        assert!(saved.contains(r#""ielts":true"#), "{saved}");
-        let read: Settings = serde_json::from_str(&saved).unwrap();
-        assert_eq!(read.addons.get(IELTS.id), Some(&true));
-    }
 
     #[test]
     fn ai_usage_comes_with_pro_until_switched_off() {
@@ -426,7 +333,7 @@ mod tests {
 
     #[test]
     fn built_in_add_ons_are_off_until_switched_on() {
-        for a in [&SYSTEM, &HEALTH, &IELTS, &MEETING_NOTES] {
+        for a in [&SYSTEM] {
             assert!(!a.downloads() && a.size() == 0, "{}", a.id);
             assert_eq!(Addon::find(a.id), Some(a));
             assert_eq!(Status::Ready.line(a, false), "On");
@@ -481,7 +388,7 @@ mod tests {
     fn add_ons_are_listed_in_order_each_with_its_own_id() {
         // The Add-ons page's order: the free ones, then Studio Pro's.
         let ids: Vec<&str> = ALL.iter().map(|a| a.id).collect();
-        assert_eq!(ids, ["script", "system", "health", "recorder", "ai", "notes", "ielts", "downloader"]);
+        assert_eq!(ids, ["script", "system", "recorder", "ai", "downloader"]);
         for (i, a) in ALL.iter().enumerate() {
             // The key in settings.json and the folder's name.
             assert!(!a.id.is_empty() && a.id.bytes().all(|b| b.is_ascii_lowercase()), "{}", a.id);

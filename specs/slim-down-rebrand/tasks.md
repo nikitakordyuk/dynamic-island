@@ -31,7 +31,7 @@ commit on `slim-down-rebrand`.
   - Covers: R1 · Verify: build + tests
 - [x] **8. Remove Prayer times**
   - Covers: R1 · Verify: build + tests
-- [ ] **9. Remove Health, IELTS and Meeting notes**
+- [x] **9. Remove Health, IELTS and Meeting notes**
   - Covers: R1 · Verify: build + tests
 - [ ] **10. Remove Today**
   - Covers: R1 · Verify: build + tests
@@ -82,3 +82,9 @@ commit on `slim-down-rebrand`.
   `addons/sholat`, the prayer test fixtures, `site/` and `tools/make_world_places.py`. The app no longer asks Windows
   for the PC's location. Diorama's sun now always keeps the house's day (six to six). The self-test's Add-ons state
   scenes show the Downloader instead; add-on tests use a sample add-on. `ruzstd` is gone. Tests: poni 311, poni-core 494.
+- Task 9: Health (steps from the Oyenza phone app), IELTS (already taken down upstream) and Meeting notes removed:
+  their pages, `poni_core::{health,ielts,notes,notes_live}`, `services/{ielts,mic,ws,voice,notes,notes_live}.rs`,
+  the meeting pill, the steps polling in the Oyenza worker, their settings, the self-test's IELTS and notes turns
+  (local test servers) and scenes, and the add-ons' "taken down" list, which only IELTS used. Oyen's examiner
+  drawing (`oyen::coach`), the IELTS and notes folders in `paths.rs` and two HTTP helpers went with them.
+  Today's "Updated" line is empty until Today goes in task 10. Tests: poni 301, poni-core 443.
