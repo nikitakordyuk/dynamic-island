@@ -490,6 +490,10 @@ pub struct AppState {
     pub notify_can: bool,
     /// The AI tab's readings (its choices: `settings.usage`).
     pub usage: UsageState,
+    /// Claude Code sessions, from its hooks (`services::claude_hooks`).
+    pub claude: poni_core::claude_code::Sessions,
+    /// Why the Claude Code add-on couldn't edit Claude Code's settings.
+    pub claude_error: Option<String>,
     /// Side effects requested during the frame.
     pub cmds: Vec<Command>,
 }
@@ -556,6 +560,8 @@ impl AppState {
             notify_access: NotifyAccess::Unknown,
             notify_can: false,
             usage: UsageState::default(),
+            claude: Default::default(),
+            claude_error: None,
             cmds: Vec::new(),
         };
         // A list from a hand-edited file keeps to codes, each once, ten at most.
@@ -574,6 +580,7 @@ impl AppState {
             PageKind::Script => !st.script_on(),
             PageKind::System => !st.system_on(),
             PageKind::Downloads => !st.downloader_on(),
+            PageKind::Claude => !st.claude_on(),
             PageKind::Record => !st.record_on(),
             PageKind::Notifications => !st.notifications_on(),
             PageKind::Ai => !st.ai_usage_on(),
@@ -626,6 +633,11 @@ impl AppState {
     /// The Script reader add-on is on: the Script tab shows.
     pub fn script_on(&self) -> bool {
         self.addon(poni_core::addons::SCRIPT_READER.id) == AddonStatus::Ready
+    }
+
+    /// The Claude Code add-on is on: the Claude tab and pill show.
+    pub fn claude_on(&self) -> bool {
+        self.addon(poni_core::addons::CLAUDE_CODE.id) == AddonStatus::Ready
     }
 
     /// The System add-on is on: the System tab shows.

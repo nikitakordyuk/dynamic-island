@@ -69,6 +69,18 @@ This isn't AirDrop. An iPhone only AirDrops over Apple's own Wi-Fi link (AWDL), 
 
 In the Microsoft Store copy, other apps' notifications show on the island: a WhatsApp or Telegram message, or your phone's through Phone Link, shows who it's from and the message for 8 seconds, and **Open** (or a click on it) opens the app. It's on from the start, with a **Notifications** tab: every app that has sent a notification since, each with a switch (WhatsApp, Telegram and Phone Link start on, the rest off), and **Who it's from** and **Message text** switches (off, they wait for **Show**, like a Money in notice). Nothing is read until you press **Allow** on the tab and say yes to Windows' question, and you can take it back in Windows Settings > Privacy & security > Notifications. Windows lets only an app installed as a package read notifications, so the download from GitHub has no Notifications. Nothing is sent anywhere or written down: Windows keeps its own list, as always. In Telegram Desktop, turn on Settings > Notifications and Sounds > Use Windows notifications. To switch it off, tap **Notifications** beside **Tabs** in Settings (or under **Tabs** in **Advanced settings**): there's no tab then, and nothing listens.
 
+### Claude Code
+
+Switch on **Claude Code** in **+** and the island shows your Claude Code sessions: a spark and the number of
+sessions working or waiting on the closed island (the spark turns the accent colour when one waits for your
+answer or permission), a short notice when a session waits or finishes, and a **Claude** tab with every session,
+its project and state. Switching it on adds the island's hooks to `%USERPROFILE%\.claude\settings.json` (or
+`CLAUDE_CONFIG_DIR`), keeping the rest of the file and a one-time copy of it as
+`settings.json.dynamic-island.bak`; switching it off takes them out again. On each session event Claude Code runs
+`dynamic-island.exe --claude-hook`, which passes the event to the running island and exits (about 16 ms). Nothing
+runs while no session is active, and nothing is sent anywhere. If you move the exe, start it once: it puts its new
+path in the hooks.
+
 ### Add-ons
 
 The **+** at the end of the tabs lists features that stay off until you switch them on. The Downloader's files

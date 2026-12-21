@@ -597,6 +597,22 @@ fn seed_notifications(st: &mut AppState, scene: Scene) {
 
 
 
+/// Claude Code's scenes: the add-on on, with one session waiting, one
+/// working and one done; every other scene has it off and no sessions.
+fn seed_claude(st: &mut AppState, scene: Scene) {
+    use poni_core::claude_code::{HookEvent, Kind};
+    st.claude.clear();
+    let on = matches!(scene, Scene::Page(PageKind::Claude) | Scene::ClaudeActivity);
+    st.addons.insert(poni_core::addons::CLAUDE_CODE.id, if on { AddonStatus::Ready } else { AddonStatus::Off });
+    if !on {
+        return;
+    }
+    let now = st.now;
+    for (id, project, kind, ago) in [("1", "website", Kind::Stop, 1500.0), ("2", "dynamic-island", Kind::Prompt, 240.0), ("3", "api-server", Kind::Waiting, 20.0)] {
+        st.claude.apply(HookEvent { session: id.into(), project: project.into(), kind }, now - ago);
+    }
+}
+
 /// The Downloads page's list for its scenes, newest first: a YouTube link
 /// whose puzzle QuickJS is solving, a film coming in from PeerTube, a
 /// private video that failed and a finished film, moved along by yt-dlp's
@@ -764,6 +780,8 @@ enum Scene {
     AddonsDownloader,
     /// The closed island while a download runs: its pill.
     DownloadActivity,
+    /// The closed island while a Claude Code session waits for the person.
+    ClaudeActivity,
     /// Notifications (the Store copy): a WhatsApp message on the closed island...
     MessageNotice,
     /// ...with "Message text" switched off: it waits for Show.
@@ -949,6 +967,10 @@ const SCENES: &[Scene] = &[
     Scene::DownloadsEmpty,
     Scene::AddonsDownloader,
     Scene::DownloadActivity,
+    // Claude Code: its tab with three sessions, and the closed island while
+    // one of them waits.
+    Scene::Page(PageKind::Claude),
+    Scene::ClaudeActivity,
     // Notifications (the Store copy): a message on the closed island (shown,
     // and waiting for Show), then its page once Windows allows it, before
     // Windows was asked, and with no package.
@@ -1044,6 +1066,7 @@ impl Scene {
             Scene::DownloadsEmpty => "page-downloads-empty".into(),
             Scene::AddonsDownloader => "page-addons-downloader".into(),
             Scene::DownloadActivity => "download-activity".into(),
+            Scene::ClaudeActivity => "claude-activity".into(),
             Scene::MessageNotice => "message-notice".into(),
             Scene::MessageHidden => "message-hidden-notice".into(),
             Scene::NotifyAsk => "page-notifications-ask".into(),
@@ -2549,6 +2572,7 @@ impl SelfTest {
         let tab = scene.downloader() && scene != Scene::AddonsDownloader;
         st.addons.insert(DOWNLOADER.id, if scene.addon_state() { addon } else if tab { AddonStatus::Ready } else { AddonStatus::Off });
         seed_downloads(st, scene);
+        seed_claude(st, scene);
         seed_notifications(st, scene);
         st.settings.set_addon(poni_core::addons::AI_USAGE.id, scene.ai_on());
         // The Script page: empty, or partway through the sample script.

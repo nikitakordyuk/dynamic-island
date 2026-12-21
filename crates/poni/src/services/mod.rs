@@ -7,6 +7,7 @@ pub mod applemusic_ui;
 pub mod audio;
 pub mod backdrop;
 pub mod bluetooth;
+pub mod claude_hooks;
 pub mod clipboard;
 pub mod frames;
 pub mod fullscreen;

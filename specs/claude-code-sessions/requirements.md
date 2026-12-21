@@ -1,0 +1,96 @@
+# Requirements: Claude Code sessions on the island
+
+Status: Done (desktop-app sessions and a real permission prompt left to check by hand) · Last updated: 2026-12-22
+
+## Goal
+Show on the island what the user's Claude Code sessions are doing (working, waiting for the user, done), so the
+user can leave a session running and get back to it when it needs them, without watching the terminal or the app.
+
+## Context
+- The island shows live activities on the closed pill (`activities.rs`: `Activity`, `current_activity`), with
+  priority rules (recording > game > media/timer > downloads).
+- Short pop-ups are `Notice` (`state.rs`, `AppState::notify`).
+- Built-in add-ons (Script reader, System) are switched on in the Add-ons page (`pages/addons.rs`,
+  `poni_core::addons`) and then add a tab (`pages/mod.rs::row`).
+- Another program already talks to the running island: Oyenza Studio Recorder sends `WM_COPYDATA` JSON messages
+  (`app.rs::recorder_message`, `poni_core::recorder::parse_message`). Nothing runs at rest for it.
+- Claude Code runs user-defined hooks (commands in `~/.claude/settings.json`) on session events and passes them a
+  JSON object on stdin (session id, working folder, event name, notification text).
+
+## User stories
+- As the user, I want to see at a glance how many Claude Code sessions are working, so I know whether my agents
+  are busy.
+- As the user, I want the island to tell me when a session waits for my answer or permission, so I don't leave it
+  blocked.
+- As the user, I want a short notice when a session finishes, so I can review the result.
+- As the user, I want to switch this on and off with one control, without editing config files by hand.
+
+## Acceptance criteria
+- **R1.** WHEN the user switches on the "Claude Code" add-on THE SYSTEM SHALL add its hooks to the user's Claude
+  Code settings file (`%USERPROFILE%\.claude\settings.json`, or under `CLAUDE_CONFIG_DIR` when set), keeping every
+  other setting and hook in that file unchanged.
+  - Verified: [x] `claude_code::tests::keeps_everything_else_and_its_order`, `install_into_empty_and_missing_files`; real run: hooks written to the user's settings.json with a backup
+- **R2.** WHEN the user switches the add-on off THE SYSTEM SHALL remove only the hooks it added and leave the rest
+  of the file as it was.
+  - Verified: [x] `keeps_everything_else_and_its_order` (off restores the text exactly); not yet switched off on the real file
+- **R3.** IF the settings file is missing THEN THE SYSTEM SHALL create it; IF it exists but is not valid JSON THEN
+  THE SYSTEM SHALL leave it untouched, keep the add-on off and say why on the Add-ons page.
+  - Verified: [x] `refuses_files_it_cannot_read`; the Add-ons row's error line not seen on screen
+- **R4.** WHEN Claude Code runs one of the island's hooks THE SYSTEM SHALL pass the event to the running island and
+  exit within a fraction of a second, never block or fail the Claude Code session (exit code 0, nothing printed),
+  and do nothing if the island is not running.
+  - Verified: [x] hook mode timed at about 16 ms (first run 1.3 s while Windows scanned the new exe), exit 0; island not running: exits silently
+- **R5.** WHEN a session gets a prompt or runs tools THE SYSTEM SHALL count it as working; WHEN it asks for
+  permission or input THE SYSTEM SHALL count it as waiting; WHEN it stops THE SYSTEM SHALL count it as done; WHEN
+  it ends THE SYSTEM SHALL forget it.
+  - Verified: [x] `sessions_follow_events`, `reads_hook_input`; real `claude -p` session logged "oyenza-fork finished"
+- **R6.** WHILE at least one session is working or waiting THE SYSTEM SHALL show a Claude pill on the closed
+  island: a Claude mark and the number of active sessions; WHILE any session is waiting the pill SHALL use the
+  accent colour.
+  - Verified: [x] self-test picture `claude-activity`: accent spark and count 2
+- **R7.** WHILE a session is waiting THE SYSTEM SHALL show the Claude pill above media and the timer (a recording
+  and the game readout still come first); WHILE sessions are only working THE SYSTEM SHALL show the pill only when
+  no media, timer or recording is live (like downloads).
+  - Verified: [x] `activities::tests::claude_waits_over_music_and_works_under_it`
+- **R8.** WHEN a session starts waiting THE SYSTEM SHALL show a notice for a few seconds, "Claude is waiting —
+  <project>", with no sound; WHEN a session stops THE SYSTEM SHALL show "Claude finished — <project>". The project
+  name is the last part of the session's working folder.
+  - Verified: [x] fake events and a real session reach `on_claude_message` (log); the notice itself not seen (the island is left out of screen capture)
+- **R9.** WHEN the user opens the island while the add-on is on THE SYSTEM SHALL offer a "Claude" tab listing the
+  known sessions: project name, state (working / waiting / done) and how long ago it last changed.
+  - Verified: [x] self-test picture `page-claude`; `pages::claude::tests::ago_reads_well`
+- **R10.** IF a session sends no event for a long time (it was closed without an end event) THEN THE SYSTEM SHALL
+  drop it from the count, so the pill never stays on forever.
+  - Verified: [x] `quiet_sessions_go_idle_then_away`, priority test (quiet session leaves the pill)
+- **R11.** WHILE the add-on is off THE SYSTEM SHALL not show the tab or the pill and SHALL ignore hook messages.
+  - Verified: [x] priority test (add-on off: no pill); tab filtered by `claude_on()`
+
+## Non-functional requirements
+- Nothing runs at rest: no polling, no file watching, no timer while no session is active. The island only reacts
+  to hook messages; a timer for R10 or "how long ago" runs only while a session is known and stops after.
+- The hook process starts and exits fast (target under 100 ms), sends one message and opens no window.
+- Messages from other programs are checked (size limit, own message id, valid JSON) like the recorder's.
+- No network. New crates: indexmap, hashbrown, foldhash, equivalent (serde_json's `preserve_order`, to keep the
+  key order of the user's file); see design.
+- The settings file is written safely: read, change, write to a temp file, replace; a backup of the previous file
+  is kept next to it once.
+
+## Assumptions
+- Hooks are the source of truth. Claude Code in the terminal and in the Claude desktop app's Code tab both read
+  `~/.claude/settings.json` hooks; to be checked during implementation by a real session.
+- Events used: `UserPromptSubmit`, `PreToolUse` (working), `Notification` (waiting), `Stop` (done), `SessionEnd`
+  (gone), `SessionStart` (known). Exact names and payload fields are checked against Claude Code's docs in design.
+- The hook command is the island's own exe with a flag (for example `dynamic-island.exe --claude-hook`); if the exe
+  moves, switching the add-on off and on again fixes the path.
+- "Done" sessions stay in the tab list until they end or go stale, but do not count on the pill.
+- The stale timeout for R10 is a few hours (picked in design).
+- Clicking a session in the list does not switch to its terminal (see Out of scope).
+
+## Out of scope
+- Bringing the session's terminal or app window to the front, or answering permission prompts from the island.
+- Showing the session's messages, tool calls, cost or token use.
+- Other agents (Codex, Cursor and so on).
+- Reading Claude Code's transcript files.
+
+## Open questions
+None.

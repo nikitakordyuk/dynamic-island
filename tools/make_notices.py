@@ -33,7 +33,7 @@ RULE = "-" * 78
 HEADING = "Rust crates built into dynamic-island.exe"
 # Crates without an MIT option whose notice is written by hand above the
 # heading (the script checks the notice is there).
-BY_HAND = {"subtle"}
+BY_HAND = {"foldhash"}
 # Where a crate keeps its MIT text, most specific first.
 MIT_FILES = ["license-mit", "license-mit.md", "license-mit.txt", "license", "license.md", "license.txt"]
 

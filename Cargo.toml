@@ -11,7 +11,7 @@ repository = "https://github.com/nikitakordyuk/dynamic-island"
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
 
 [profile.release]
 opt-level = 3

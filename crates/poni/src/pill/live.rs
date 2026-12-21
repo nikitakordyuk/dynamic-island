@@ -88,6 +88,7 @@ pub fn geom(a: Activity, st: &AppState) -> Option<Geom> {
         Activity::Recording => TIMER_W,
         Activity::Download if download_many(st) => TIMER_LONG_W,
         Activity::Download => TIMER_W,
+        Activity::Claude => TIMER_W,
     };
     Some(capsule(w))
 }
@@ -100,6 +101,7 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, a: Activity, body: Rect) -> bool {
         Activity::Game => draw_game(ui, st, body),
         Activity::Recording => draw_recording(ui, st, body),
         Activity::Download => draw_download(ui, st, body),
+        Activity::Claude => draw_claude(ui, st, body),
     }
     true
 }
@@ -211,6 +213,17 @@ fn draw_download(ui: &mut Ui, st: &AppState, body: Rect) {
     }
     let text = fraction.map_or_else(|| "\u{2013}".to_string(), download_pct);
     ui.c.text(&text, slot, &digits(fraction.is_none()).right());
+}
+
+/// Claude Code sessions: the mark in the left cap (the accent while one
+/// waits), the count where the digits sit.
+fn draw_claude(ui: &mut Ui, st: &AppState, body: Rect) {
+    let c = Point::new(body.x + GLYPH_INSET + RING_D / 2.0, body.center().y);
+    let mark = if st.claude.any_waiting() { st.accent } else { INK };
+    crate::activities::claude_mark(ui, c, 7.0, mark);
+    let right = body.right() - DIGITS_RIGHT;
+    let slot = Rect::new(right - 80.0, body.y, 80.0, body.h);
+    ui.c.text(&crate::activities::claude_count(st).to_string(), slot, &digits(false).right());
 }
 
 /// Album art in the left end cap (or a note on a grey tile), dimmed while

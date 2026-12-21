@@ -101,6 +101,7 @@ fn icon(a: &Addon) -> Icon {
         "recorder" => Icon::Recorder,
         "downloader" => Icon::Download,
         "ai" => Icon::Ai,
+        "claude" => Icon::Ai,
         _ => Icon::Addons,
     }
 }
@@ -175,7 +176,10 @@ fn addon_row(ui: &mut Ui, st: &AppState, r: Rect, i: usize, a: &Addon, card: Opt
     let line = if a.id == addons::SCREEN_RECORDER.id && status == Status::Ready {
         "On, since Oyenza Studio Recorder is installed".to_string()
     } else {
-        status.line(a, MAC)
+        match &st.claude_error {
+            Some(e) if a.id == addons::CLAUDE_CODE.id && status == Status::Off => format!("Can't edit Claude Code's settings: {e}"),
+            _ => status.line(a, MAC),
+        }
     };
     let bar_y = if one_line {
         // The name, then the line after it while there is room.

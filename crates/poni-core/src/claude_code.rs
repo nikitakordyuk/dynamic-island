@@ -1,0 +1,541 @@
+//! Claude Code sessions on the island (`specs/claude-code-sessions`).
+//!
+//! Claude Code runs the island's exe as a hook (`dynamic-island.exe
+//! --claude-hook`) on session events and hands it a JSON object on stdin.
+//! That process keeps a few fields ([`from_hook_input`]), sends them to the
+//! running island as one small message ([`encode`], `WM_COPYDATA` with
+//! [`COPYDATA_ID`]) and exits. The island reads it back ([`parse_message`])
+//! and keeps a table of sessions ([`Sessions`]).
+//!
+//! The hooks themselves live in Claude Code's `settings.json`;
+//! [`install_hooks`] and [`remove_hooks`] edit that text and leave the rest of
+//! the file as it was. Everything here is pure: no files, no windows.
+
+use serde_json::{json, Map, Value};
+
+/// `WM_COPYDATA`'s `dwData` for these messages ("DICL").
+pub const COPYDATA_ID: usize = 0x4449_434C;
+/// The longest message the island reads.
+pub const MESSAGE_MAX: usize = 2048;
+/// The exe's flag for hook mode; also how our hook entries are recognised.
+pub const HOOK_ARG: &str = "--claude-hook";
+/// The hook events the island listens to.
+pub const EVENTS: [&str; 6] = ["SessionStart", "UserPromptSubmit", "PostToolUse", "Notification", "Stop", "SessionEnd"];
+/// A working session with no event for this long counts as idle: an
+/// interrupted turn (Esc) sends no `Stop`.
+pub const IDLE_AFTER: f64 = 20.0 * 60.0;
+/// Any session with no event for this long is forgotten (closed without
+/// `SessionEnd`).
+pub const FORGET_AFTER: f64 = 6.0 * 3600.0;
+/// The table keeps at most this many sessions; the oldest goes first.
+pub const MAX_SESSIONS: usize = 32;
+const PROJECT_MAX: usize = 64;
+const SESSION_MAX: usize = 80;
+
+/// What a hook event means for its session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Start,
+    Prompt,
+    Tool,
+    Waiting,
+    Stop,
+    End,
+}
+
+impl Kind {
+    fn code(self) -> &'static str {
+        match self {
+            Kind::Start => "start",
+            Kind::Prompt => "prompt",
+            Kind::Tool => "tool",
+            Kind::Waiting => "wait",
+            Kind::Stop => "stop",
+            Kind::End => "end",
+        }
+    }
+
+    fn from_code(s: &str) -> Option<Self> {
+        Some(match s {
+            "start" => Kind::Start,
+            "prompt" => Kind::Prompt,
+            "tool" => Kind::Tool,
+            "wait" => Kind::Waiting,
+            "stop" => Kind::Stop,
+            "end" => Kind::End,
+            _ => return None,
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HookEvent {
+    pub session: String,
+    /// The last part of the session's working folder.
+    pub project: String,
+    pub kind: Kind,
+}
+
+fn cut(s: &str, n: usize) -> String {
+    s.chars().take(n).collect()
+}
+
+/// "C:\Users\me\code\island\" → "island".
+pub fn project_name(cwd: &str) -> String {
+    let t = cwd.trim_end_matches(['/', '\\']);
+    let name = t.rsplit(['/', '\\']).next().unwrap_or("");
+    cut(if name.is_empty() { t } else { name }, PROJECT_MAX)
+}
+
+/// Read Claude Code's hook input. `None`: an event the island doesn't use
+/// (or not a hook's input at all).
+pub fn from_hook_input(stdin: &[u8]) -> Option<HookEvent> {
+    let v: Value = serde_json::from_slice(stdin).ok()?;
+    let kind = match v.get("hook_event_name")?.as_str()? {
+        "SessionStart" => Kind::Start,
+        "UserPromptSubmit" => Kind::Prompt,
+        "PreToolUse" | "PostToolUse" => Kind::Tool,
+        "PermissionRequest" => Kind::Waiting,
+        "Notification" => match v.get("notification_type").and_then(Value::as_str) {
+            Some("permission_prompt" | "elicitation_dialog") => Kind::Waiting,
+            Some(_) => return None,
+            // Versions without the type: only the message tells.
+            None if v.get("message").and_then(Value::as_str).is_some_and(|m| m.contains("permission")) => Kind::Waiting,
+            None => return None,
+        },
+        "Stop" => Kind::Stop,
+        "SessionEnd" => Kind::End,
+        _ => return None,
+    };
+    let session = v.get("session_id")?.as_str()?;
+    if session.is_empty() {
+        return None;
+    }
+    let project = v.get("cwd").and_then(Value::as_str).map(project_name).unwrap_or_default();
+    Some(HookEvent { session: cut(session, SESSION_MAX), project, kind })
+}
+
+/// The message hook mode sends: `{"v":1,"s":…,"p":…,"k":…}`.
+pub fn encode(e: &HookEvent) -> Vec<u8> {
+    json!({"v": 1, "s": e.session, "p": e.project, "k": e.kind.code()}).to_string().into_bytes()
+}
+
+/// Read one message; anything else (too long, not ours) is `None`.
+pub fn parse_message(bytes: &[u8]) -> Option<HookEvent> {
+    if bytes.len() > MESSAGE_MAX {
+        return None;
+    }
+    let v: Value = serde_json::from_slice(bytes).ok()?;
+    if v.get("v")?.as_u64()? < 1 {
+        return None;
+    }
+    let session = v.get("s")?.as_str()?;
+    if session.is_empty() {
+        return None;
+    }
+    let project = v.get("p").and_then(Value::as_str).unwrap_or("");
+    let kind = Kind::from_code(v.get("k")?.as_str()?)?;
+    Some(HookEvent { session: cut(session, SESSION_MAX), project: cut(project, PROJECT_MAX), kind })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum State {
+    Idle,
+    Working,
+    Waiting,
+    Done,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Session {
+    pub id: String,
+    pub project: String,
+    pub state: State,
+    /// When `state` last changed (the tab's "2 min ago").
+    pub changed_at: f64,
+    /// The last event of any kind (staleness).
+    pub seen_at: f64,
+}
+
+impl Session {
+    /// The state to show: a working session gone quiet for [`IDLE_AFTER`] is idle.
+    pub fn shown_state(&self, now: f64) -> State {
+        if self.state == State::Working && now - self.seen_at >= IDLE_AFTER {
+            State::Idle
+        } else {
+            self.state
+        }
+    }
+}
+
+/// What an event changed that the person should hear about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Change {
+    None,
+    NowWaiting,
+    NowDone,
+}
+
+/// The known sessions, the latest event first.
+#[derive(Clone, Debug, Default)]
+pub struct Sessions {
+    list: Vec<Session>,
+}
+
+impl Sessions {
+    pub fn apply(&mut self, e: HookEvent, now: f64) -> Change {
+        let old = self.list.iter().position(|s| s.id == e.session).map(|i| self.list.remove(i));
+        let state = match e.kind {
+            Kind::End => return Change::None,
+            Kind::Start => State::Idle,
+            Kind::Prompt | Kind::Tool => State::Working,
+            Kind::Waiting => State::Waiting,
+            Kind::Stop => State::Done,
+        };
+        let prev = old.as_ref().map(|s| s.state);
+        let mut s = old.unwrap_or(Session { id: e.session, project: String::new(), state, changed_at: now, seen_at: now });
+        if !e.project.is_empty() {
+            s.project = e.project;
+        }
+        if prev != Some(state) {
+            s.state = state;
+            s.changed_at = now;
+        }
+        s.seen_at = now;
+        self.list.insert(0, s);
+        self.list.truncate(MAX_SESSIONS);
+        match state {
+            State::Waiting if prev != Some(State::Waiting) => Change::NowWaiting,
+            State::Done if prev != Some(State::Done) => Change::NowDone,
+            _ => Change::None,
+        }
+    }
+
+    /// Forget sessions quiet for [`FORGET_AFTER`].
+    pub fn prune(&mut self, now: f64) {
+        self.list.retain(|s| now - s.seen_at < FORGET_AFTER);
+    }
+
+    /// Sessions working (not gone quiet) or waiting: the pill's count.
+    pub fn active(&self, now: f64) -> usize {
+        self.list.iter().filter(|s| matches!(s.shown_state(now), State::Working | State::Waiting)).count()
+    }
+
+    pub fn any_waiting(&self) -> bool {
+        self.list.iter().any(|s| s.state == State::Waiting)
+    }
+
+    /// The next moment something changes by itself (a working session goes
+    /// idle, a session is forgotten); `None` with no sessions.
+    pub fn next_deadline(&self, now: f64) -> Option<f64> {
+        self.list
+            .iter()
+            .flat_map(|s| {
+                let idle = (s.state == State::Working && now < s.seen_at + IDLE_AFTER).then_some(s.seen_at + IDLE_AFTER);
+                [idle, Some(s.seen_at + FORGET_AFTER)]
+            })
+            .flatten()
+            .reduce(f64::min)
+    }
+
+    pub fn list(&self) -> &[Session] {
+        &self.list
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.list.is_empty()
+    }
+
+    pub fn clear(&mut self) {
+        self.list.clear();
+    }
+}
+
+/// Why Claude Code's settings couldn't be changed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HookError {
+    /// The file isn't valid JSON.
+    NotJson,
+    /// It is JSON, but not an object (or its `hooks` isn't one).
+    NotObject,
+}
+
+impl std::fmt::Display for HookError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            HookError::NotJson => "settings.json is not valid JSON",
+            HookError::NotObject => "settings.json has an unexpected shape",
+        })
+    }
+}
+
+/// The hook command for the exe at `exe`: quoted, with forward slashes, so
+/// the shell Claude Code uses on Windows (Git Bash) runs it as is.
+pub fn hook_command(exe: &str) -> String {
+    format!("\"{}\" {HOOK_ARG}", exe.replace('\\', "/"))
+}
+
+fn is_ours(h: &Value) -> bool {
+    h.get("command").and_then(Value::as_str).is_some_and(|c| c.trim_end().ends_with(HOOK_ARG))
+}
+
+fn parse_root(text: &str) -> Result<Map<String, Value>, HookError> {
+    let text = text.trim_start_matches('\u{feff}');
+    if text.trim().is_empty() {
+        return Ok(Map::new());
+    }
+    match serde_json::from_str::<Value>(text) {
+        Ok(Value::Object(m)) => Ok(m),
+        Ok(_) => Err(HookError::NotObject),
+        Err(_) => Err(HookError::NotJson),
+    }
+}
+
+/// Take our entries out; drop only the groups, event lists and `hooks`
+/// object that this emptied, so anything else stays exactly as it was.
+fn strip(root: &mut Map<String, Value>) -> Result<(), HookError> {
+    let emptied_hooks = match root.get_mut("hooks") {
+        None => return Ok(()),
+        Some(Value::Object(hooks)) => {
+            let before = hooks.len();
+            let mut emptied_events = Vec::new();
+            for (event, groups) in hooks.iter_mut() {
+                let Value::Array(groups) = groups else { continue };
+                let n = groups.len();
+                groups.retain_mut(|g| match g.get_mut("hooks") {
+                    Some(Value::Array(hs)) => {
+                        let had = hs.len();
+                        hs.retain(|h| !is_ours(h));
+                        !(had > 0 && hs.is_empty())
+                    }
+                    _ => true,
+                });
+                if n > 0 && groups.is_empty() {
+                    emptied_events.push(event.clone());
+                }
+            }
+            hooks.retain(|k, _| !emptied_events.contains(k));
+            before > 0 && hooks.is_empty()
+        }
+        Some(_) => return Err(HookError::NotObject),
+    };
+    if emptied_hooks {
+        root.retain(|k, _| k != "hooks");
+    }
+    Ok(())
+}
+
+fn to_text(root: Map<String, Value>) -> String {
+    let mut s = serde_json::to_string_pretty(&Value::Object(root)).unwrap_or_default();
+    s.push('\n');
+    s
+}
+
+/// Claude Code's settings text with the island's hooks (old ones replaced,
+/// so a moved exe gets its new path).
+pub fn install_hooks(settings: &str, command: &str) -> Result<String, HookError> {
+    let mut root = parse_root(settings)?;
+    strip(&mut root)?;
+    let Value::Object(hooks) = root.entry("hooks").or_insert_with(|| Value::Object(Map::new())) else { return Err(HookError::NotObject) };
+    for event in EVENTS {
+        let mut group = json!({"hooks": [{"type": "command", "command": command, "timeout": 5}]});
+        if event == "PostToolUse" {
+            group["matcher"] = json!("*");
+        }
+        match hooks.entry(event).or_insert_with(|| Value::Array(Vec::new())) {
+            Value::Array(groups) => groups.push(group),
+            _ => return Err(HookError::NotObject),
+        }
+    }
+    Ok(to_text(root))
+}
+
+/// Claude Code's settings text without the island's hooks.
+pub fn remove_hooks(settings: &str) -> Result<String, HookError> {
+    let mut root = parse_root(settings)?;
+    strip(&mut root)?;
+    Ok(to_text(root))
+}
+
+/// Whether the settings text has the island's hooks for `command`.
+pub fn has_hooks(settings: &str, command: &str) -> bool {
+    let Ok(root) = parse_root(settings) else { return false };
+    let Some(Value::Object(hooks)) = root.get("hooks") else { return false };
+    EVENTS.iter().all(|e| {
+        hooks.get(*e).and_then(Value::as_array).is_some_and(|gs| {
+            gs.iter().any(|g| g.get("hooks").and_then(Value::as_array).is_some_and(|hs| hs.iter().any(|h| h.get("command").and_then(Value::as_str) == Some(command))))
+        })
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn input(event: &str, extra: &str) -> Vec<u8> {
+        format!(r#"{{"session_id":"abc","cwd":"C:\\Users\\me\\code\\island","hook_event_name":"{event}"{extra}}}"#).into_bytes()
+    }
+
+    fn ev(kind: Kind) -> HookEvent {
+        HookEvent { session: "abc".into(), project: "island".into(), kind }
+    }
+
+    #[test]
+    fn reads_hook_input() {
+        assert_eq!(from_hook_input(&input("UserPromptSubmit", r#","prompt":"hi""#)), Some(ev(Kind::Prompt)));
+        assert_eq!(from_hook_input(&input("PostToolUse", r#","tool_name":"Bash""#)).unwrap().kind, Kind::Tool);
+        assert_eq!(from_hook_input(&input("Stop", "")).unwrap().kind, Kind::Stop);
+        assert_eq!(from_hook_input(&input("SessionEnd", "")).unwrap().kind, Kind::End);
+        assert_eq!(from_hook_input(&input("SessionStart", "")).unwrap().kind, Kind::Start);
+        assert_eq!(from_hook_input(&input("Notification", r#","notification_type":"permission_prompt""#)).unwrap().kind, Kind::Waiting);
+        assert_eq!(from_hook_input(&input("Notification", r#","notification_type":"elicitation_dialog""#)).unwrap().kind, Kind::Waiting);
+        assert_eq!(from_hook_input(&input("Notification", r#","notification_type":"idle_prompt""#)), None);
+        assert_eq!(from_hook_input(&input("Notification", r#","message":"Claude needs your permission to use Bash""#)).unwrap().kind, Kind::Waiting);
+        assert_eq!(from_hook_input(&input("Notification", r#","message":"Claude is waiting for your input""#)), None);
+        assert_eq!(from_hook_input(&input("PreCompact", "")), None);
+        assert_eq!(from_hook_input(b"not json"), None);
+        assert_eq!(from_hook_input(br#"{"hook_event_name":"Stop","session_id":""}"#), None);
+    }
+
+    #[test]
+    fn project_is_the_last_folder() {
+        assert_eq!(project_name(r"C:\Users\me\code\island\"), "island");
+        assert_eq!(project_name("/home/me/app"), "app");
+        assert_eq!(project_name(""), "");
+        assert_eq!(project_name(&"x".repeat(200)).len(), PROJECT_MAX);
+    }
+
+    #[test]
+    fn message_round_trip_and_bad_ones() {
+        for k in [Kind::Start, Kind::Prompt, Kind::Tool, Kind::Waiting, Kind::Stop, Kind::End] {
+            assert_eq!(parse_message(&encode(&ev(k))), Some(ev(k)));
+        }
+        let long = HookEvent { session: "é".repeat(500), project: "ж".repeat(500), kind: Kind::Stop };
+        let back = parse_message(&encode(&from_hook_input(&serde_json::to_vec(&json!({"session_id": long.session, "cwd": long.project, "hook_event_name": "Stop"})).unwrap()).unwrap())).unwrap();
+        assert_eq!((back.session.chars().count(), back.project.chars().count()), (SESSION_MAX, PROJECT_MAX));
+        for bad in [&b""[..], b"nope", br#"{"s":"a","k":"stop"}"#, br#"{"v":0,"s":"a","k":"stop"}"#, br#"{"v":1,"s":"","k":"stop"}"#, br#"{"v":1,"s":"a","k":"dance"}"#] {
+            assert_eq!(parse_message(bad), None);
+        }
+        assert_eq!(parse_message(&vec![b' '; MESSAGE_MAX + 1]), None);
+    }
+
+    #[test]
+    fn sessions_follow_events() {
+        let mut s = Sessions::default();
+        assert_eq!(s.apply(ev(Kind::Start), 0.0), Change::None);
+        assert_eq!((s.active(0.0), s.any_waiting()), (0, false));
+        assert_eq!(s.apply(ev(Kind::Prompt), 1.0), Change::None);
+        assert_eq!(s.active(1.0), 1);
+        assert_eq!(s.apply(ev(Kind::Waiting), 2.0), Change::NowWaiting);
+        assert_eq!(s.apply(ev(Kind::Waiting), 2.5), Change::None, "no second notice");
+        assert!(s.any_waiting());
+        assert_eq!(s.apply(ev(Kind::Tool), 3.0), Change::None);
+        assert!(!s.any_waiting());
+        assert_eq!(s.list()[0].changed_at, 3.0);
+        assert_eq!(s.apply(ev(Kind::Tool), 4.0), Change::None);
+        assert_eq!(s.list()[0].changed_at, 3.0, "same state keeps its time");
+        assert_eq!(s.apply(ev(Kind::Stop), 5.0), Change::NowDone);
+        assert_eq!(s.active(5.0), 0);
+        assert_eq!(s.list()[0].project, "island");
+        s.apply(ev(Kind::End), 6.0);
+        assert!(s.is_empty());
+    }
+
+    #[test]
+    fn latest_first_and_capped() {
+        let mut s = Sessions::default();
+        for i in 0..(MAX_SESSIONS + 3) {
+            s.apply(HookEvent { session: i.to_string(), project: String::new(), kind: Kind::Prompt }, i as f64);
+        }
+        assert_eq!(s.list().len(), MAX_SESSIONS);
+        assert_eq!(s.list()[0].id, (MAX_SESSIONS + 2).to_string());
+        s.apply(HookEvent { session: "5".into(), project: String::new(), kind: Kind::Tool }, 100.0);
+        assert_eq!(s.list()[0].id, "5");
+    }
+
+    #[test]
+    fn quiet_sessions_go_idle_then_away() {
+        let mut s = Sessions::default();
+        s.apply(ev(Kind::Prompt), 0.0);
+        assert_eq!(s.next_deadline(0.0), Some(IDLE_AFTER));
+        assert_eq!(s.active(IDLE_AFTER - 1.0), 1);
+        assert_eq!(s.active(IDLE_AFTER), 0);
+        assert_eq!(s.list()[0].shown_state(IDLE_AFTER), State::Idle);
+        assert_eq!(s.next_deadline(IDLE_AFTER), Some(FORGET_AFTER));
+        s.prune(FORGET_AFTER - 1.0);
+        assert!(!s.is_empty());
+        s.prune(FORGET_AFTER);
+        assert!(s.is_empty());
+        assert_eq!(s.next_deadline(0.0), None);
+        // Waiting never goes idle by itself.
+        s.apply(ev(Kind::Waiting), 0.0);
+        assert_eq!(s.active(IDLE_AFTER * 3.0), 1);
+    }
+
+    const CMD: &str = r#""C:/apps/dynamic-island.exe" --claude-hook"#;
+
+    #[test]
+    fn hook_command_is_quoted_with_forward_slashes() {
+        assert_eq!(hook_command(r"C:\apps\dynamic-island.exe"), CMD);
+    }
+
+    #[test]
+    fn install_into_empty_and_missing_files() {
+        for text in ["", "  \n", "{}", "\u{feff}{}"] {
+            let out = install_hooks(text, CMD).unwrap();
+            assert!(has_hooks(&out, CMD), "{text:?}");
+            let v: Value = serde_json::from_str(&out).unwrap();
+            assert_eq!(v["hooks"]["PostToolUse"][0]["matcher"], "*");
+            assert_eq!(v["hooks"]["Stop"][0]["hooks"][0]["timeout"], 5);
+            assert_eq!(remove_hooks(&out).unwrap(), "{}\n");
+        }
+    }
+
+    #[test]
+    fn keeps_everything_else_and_its_order() {
+        let mine = r#"{
+  "model": "opus",
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "notify-send done"
+          }
+        ]
+      }
+    ],
+    "PreCompact": []
+  },
+  "env": {
+    "Z": "1",
+    "A": "2"
+  }
+}
+"#;
+        let on = install_hooks(mine, CMD).unwrap();
+        assert!(has_hooks(&on, CMD));
+        let v: Value = serde_json::from_str(&on).unwrap();
+        assert_eq!(v["hooks"]["Stop"].as_array().unwrap().len(), 2);
+        assert_eq!(v["hooks"]["Stop"][0]["hooks"][0]["command"], "notify-send done");
+        let keys: Vec<_> = v.as_object().unwrap().keys().cloned().collect();
+        assert_eq!(keys, ["model", "hooks", "env"]);
+        assert_eq!(remove_hooks(&on).unwrap(), mine, "off leaves the file as it was");
+        // Installing again replaces our entries (a moved exe).
+        let moved = r#""D:/new/dynamic-island.exe" --claude-hook"#;
+        let again = install_hooks(&on, moved).unwrap();
+        assert!(has_hooks(&again, moved) && !has_hooks(&again, CMD));
+        assert_eq!(serde_json::from_str::<Value>(&again).unwrap()["hooks"]["Stop"].as_array().unwrap().len(), 2);
+        assert_eq!(remove_hooks(&again).unwrap(), mine);
+    }
+
+    #[test]
+    fn refuses_files_it_cannot_read() {
+        assert_eq!(install_hooks("{ nope", CMD), Err(HookError::NotJson));
+        assert_eq!(install_hooks("[1]", CMD), Err(HookError::NotObject));
+        assert_eq!(install_hooks(r#"{"hooks": 3}"#, CMD), Err(HookError::NotObject));
+        assert_eq!(remove_hooks("{ nope"), Err(HookError::NotJson));
+        assert!(!has_hooks("{ nope", CMD));
+    }
+}

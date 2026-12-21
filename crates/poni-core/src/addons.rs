@@ -217,8 +217,21 @@ pub const AI_USAGE: Addon = Addon {
     files: &[],
 };
 
+/// Claude Code: the island shows how the person's Claude Code sessions are
+/// doing (`claude_code`, `specs/claude-code-sessions`). Its code is in the
+/// app, so there is nothing to download; switching it puts the island's hooks
+/// into Claude Code's settings.json or takes them out.
+pub const CLAUDE_CODE: Addon = Addon {
+    id: "claude",
+    title: "Claude Code",
+    blurb: "See when your Claude Code sessions work, wait for you or finish.",
+    mac_blurb: None,
+    tag: "",
+    files: &[],
+};
+
 /// Every add-on, in the order the Add-ons page lists them.
-pub const ALL: &[&Addon] = &[&SCRIPT_READER, &SYSTEM, &SCREEN_RECORDER, &AI_USAGE, &DOWNLOADER];
+pub const ALL: &[&Addon] = &[&SCRIPT_READER, &SYSTEM, &SCREEN_RECORDER, &AI_USAGE, &DOWNLOADER, &CLAUDE_CODE];
 
 /// Where an add-on stands, as the Add-ons page shows it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -369,9 +382,9 @@ mod tests {
 
     #[test]
     fn add_ons_are_listed_in_order_each_with_its_own_id() {
-        // The Add-ons page's order: the free ones, then Studio Pro's.
+        // The Add-ons page's order.
         let ids: Vec<&str> = ALL.iter().map(|a| a.id).collect();
-        assert_eq!(ids, ["script", "system", "recorder", "ai", "downloader"]);
+        assert_eq!(ids, ["script", "system", "recorder", "ai", "downloader", "claude"]);
         for (i, a) in ALL.iter().enumerate() {
             // The key in settings.json and the folder's name.
             assert!(!a.id.is_empty() && a.id.bytes().all(|b| b.is_ascii_lowercase()), "{}", a.id);

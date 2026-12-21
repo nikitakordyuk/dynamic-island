@@ -11,6 +11,7 @@
 
 pub mod addons;
 pub mod card;
+pub mod claude;
 pub mod downloads;
 pub mod downloads_offer;
 pub mod focus;
@@ -65,6 +66,8 @@ pub enum PageKind {
     Record,
     /// Links to save as video or sound, while the Downloader add-on is on ([`tabs`]).
     Downloads,
+    /// Claude Code sessions, while its add-on is on ([`tabs`]).
+    Claude,
     /// Which apps' notifications show on the island, while Notifications is
     /// on ([`tabs`]; Windows' Store copy only).
     Notifications,
@@ -78,7 +81,7 @@ pub enum PageKind {
 impl PageKind {
     /// The tab row's order: the island's own pages, then the
     /// add-ons' pages and the "+".
-    pub const ALL: [PageKind; 12] = [
+    pub const ALL: [PageKind; 13] = [
         PageKind::Media,
         PageKind::Shelf,
         PageKind::Tasks,
@@ -88,6 +91,7 @@ impl PageKind {
         PageKind::Script,
         PageKind::Record,
         PageKind::Downloads,
+        PageKind::Claude,
         PageKind::Notifications,
         PageKind::Addons,
         PageKind::Settings,
@@ -104,6 +108,7 @@ impl PageKind {
             PageKind::Script => "script",
             PageKind::Record => "record",
             PageKind::Downloads => "downloads",
+            PageKind::Claude => "claude",
             PageKind::Notifications => "notifications",
             PageKind::Addons => "addons",
             PageKind::Settings => "settings",
@@ -126,6 +131,7 @@ impl PageKind {
             PageKind::Script => "Script",
             PageKind::Record => "Record",
             PageKind::Downloads => "Downloads",
+            PageKind::Claude => "Claude",
             PageKind::Notifications => "Notifications",
             PageKind::Addons => "Add-ons",
             PageKind::Settings => "Settings",
@@ -143,6 +149,7 @@ impl PageKind {
             PageKind::Script => Icon::Script,
             PageKind::Record => Icon::Recorder,
             PageKind::Downloads => Icon::Download,
+            PageKind::Claude => Icon::Ai,
             PageKind::Notifications => Icon::Bell,
             PageKind::Addons => Icon::Addons,
             PageKind::Settings => Icon::Gear,
@@ -213,6 +220,7 @@ fn row(st: &AppState, open: Option<PageKind>) -> Vec<PageKind> {
             PageKind::System => st.system_on(),
             PageKind::Script => st.script_on(),
             PageKind::Downloads => st.downloader_on(),
+            PageKind::Claude => st.claude_on(),
             PageKind::Record => st.record_on(),
             PageKind::Notifications => st.notifications_on(),
             p if p.hideable() => !st.tab_hidden(p) || open == Some(p),
@@ -240,6 +248,7 @@ pub fn content_height(p: PageKind, st: &AppState) -> f32 {
         PageKind::Script => script::height(st),
         PageKind::Record => record::height(st),
         PageKind::Downloads => downloads::height(st),
+        PageKind::Claude => claude::height(st),
         PageKind::Notifications => notifications::height(st),
         PageKind::Addons => addons::height(st),
         PageKind::Settings => settings::height(st),
@@ -258,6 +267,7 @@ pub fn next_wake(page: PageKind, st: &AppState) -> Option<f64> {
         PageKind::Script => script::next_wake(st),
         PageKind::Record => record::next_wake(st),
         PageKind::Downloads => downloads::next_wake(st),
+        PageKind::Claude => claude::next_wake(st),
         _ => None,
     };
     wake
@@ -363,6 +373,7 @@ pub(crate) fn draw_page(ui: &mut Ui, st: &mut AppState, area: Rect, page: PageKi
         PageKind::Script => script::draw(ui, st, area),
         PageKind::Record => record::draw(ui, st, area),
         PageKind::Downloads => downloads::draw(ui, st, area),
+        PageKind::Claude => claude::draw(ui, st, area),
         PageKind::Notifications => notifications::draw(ui, st, area),
         PageKind::Addons => addons::draw(ui, st, area),
         PageKind::Settings => settings::draw(ui, st, area),

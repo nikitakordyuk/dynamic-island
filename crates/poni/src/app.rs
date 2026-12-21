@@ -100,6 +100,11 @@ pub enum Deferred {
 
 pub fn main_entry() -> i32 {
     let args: Vec<String> = std::env::args().collect();
+    // Claude Code runs this exe as a hook on each session event: pass it on
+    // to the island and leave, before anything else starts (no log, no mutex).
+    if args.iter().any(|a| a == poni_core::claude_code::HOOK_ARG) {
+        return services::claude_hooks::hook_main();
+    }
     // Show over games' one-time OK runs this exe elevated, just for this.
     if let Some(i) = args.iter().position(|a| a == services::frames::ALLOW_ARG) {
         return services::frames::allow_main(args.get(i + 1).map_or("", String::as_str));
@@ -223,6 +228,7 @@ thread_local! {
     /// Recorder messages that came while the app was busy (re-entered): the
     /// next `WM_APP_EVENT` hands them over.
     static REC_MISSED: RefCell<Vec<(poni_core::recorder::Message, isize)>> = const { RefCell::new(Vec::new()) };
+    static CLAUDE_MISSED: RefCell<Vec<poni_core::claude_code::HookEvent>> = const { RefCell::new(Vec::new()) };
 }
 
 /// A message from Oyenza Studio Recorder (`poni_core::recorder`), read while
@@ -249,6 +255,27 @@ unsafe fn recorder_message(hwnd: HWND, wp: WPARAM, lp: LPARAM) -> bool {
     }
 }
 
+/// A Claude Code hook's message (`services::claude_hooks::hook_main`). False:
+/// not one of these (the recorder's, or nothing of ours).
+unsafe fn claude_message(hwnd: HWND, lp: LPARAM) -> bool {
+    use poni_core::claude_code::{parse_message, COPYDATA_ID, MESSAGE_MAX};
+    let Some(cds) = (lp.0 as *const windows::Win32::System::DataExchange::COPYDATASTRUCT).as_ref() else { return false };
+    let len = cds.cbData as usize;
+    if cds.dwData != COPYDATA_ID {
+        return false;
+    }
+    if cds.lpData.is_null() || len > MESSAGE_MAX {
+        return true;
+    }
+    // The bytes are the sender's only until this returns: read them now.
+    let Some(e) = parse_message(std::slice::from_raw_parts(cds.lpData as *const u8, len)) else { return true };
+    if with_app(|app| app.on_claude_message(e.clone())).is_none() {
+        CLAUDE_MISSED.with(|q| q.borrow_mut().push(e));
+        let _ = PostMessageW(hwnd, WM_APP_EVENT, WPARAM(0), LPARAM(0));
+    }
+    true
+}
+
 /// Remember a message that couldn't be handled because the app was borrowed.
 fn note_missed(msg: u32, wp: WPARAM, lp: LPARAM) -> bool {
     match msg {
@@ -271,6 +298,9 @@ fn note_missed(msg: u32, wp: WPARAM, lp: LPARAM) -> bool {
 
 unsafe extern "system" fn island_wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if msg == WM_COPYDATA {
+        if claude_message(hwnd, lp) {
+            return LRESULT(1);
+        }
         return LRESULT(recorder_message(hwnd, wp, lp) as isize);
     }
     let mut deferred = Vec::new();
@@ -707,6 +737,10 @@ impl App {
         if !fake {
             self.services = Some(Services::start(&self.sink, self.hwnd, self.helper, &self.st.settings));
             self.sync_top_watch();
+            // Claude Code on: its hooks still name this exe (it may have moved).
+            if self.st.claude_on() {
+                self.claude_switched(true);
+            }
             if self.st.settings.system_history_on() {
                 self.start_sysmon();
             }
@@ -1049,6 +1083,9 @@ impl App {
                 }
                 for (m, sender) in REC_MISSED.with(|q| std::mem::take(&mut *q.borrow_mut())) {
                     self.on_recorder_message(m, sender);
+                }
+                for e in CLAUDE_MISSED.with(|q| std::mem::take(&mut *q.borrow_mut())) {
+                    self.on_claude_message(e);
                 }
                 self.request_frame();
                 Some(LRESULT(0))
@@ -1922,6 +1959,9 @@ impl App {
                 if let Some(s) = self.services.as_ref() {
                     s.set_addon(a.id, on);
                 }
+                if a.id == poni_core::addons::CLAUDE_CODE.id {
+                    self.claude_switched(on);
+                }
             }
         }
         // Notifications switched on in Settings' tabs row: listen, Windows'
@@ -2625,6 +2665,57 @@ impl App {
     /// Oyenza Studio Recorder's word on its recording, or "show yourself"
     /// (`recorder_message`). True when the island takes it: it shows the
     /// recording, or opened on its Record page.
+    /// The Claude Code add-on was switched: put its hooks into Claude Code's
+    /// settings or take them out. One that can't edit the file stays off and
+    /// says why on the Add-ons page.
+    fn claude_switched(&mut self, on: bool) {
+        if self.selftest.is_some() {
+            return;
+        }
+        if !on {
+            self.st.claude.clear();
+        }
+        match services::claude_hooks::set(on) {
+            Ok(()) => {
+                pinfo!("claude: hooks {}", if on { "in place" } else { "taken out" });
+                self.st.claude_error = None;
+            }
+            Err(e) => {
+                pwarn!("claude: {e}");
+                self.st.claude_error = Some(e);
+                if on {
+                    let id = poni_core::addons::CLAUDE_CODE.id;
+                    self.st.settings.addons.insert(id.to_string(), false);
+                    self.st.addons.insert(id, AddonStatus::Off);
+                    self.save_settings();
+                }
+            }
+        }
+    }
+
+    /// A Claude Code session's event, from its hook: the session table, and
+    /// a notice when one starts waiting or finishes.
+    fn on_claude_message(&mut self, e: poni_core::claude_code::HookEvent) {
+        use poni_core::claude_code::Change;
+        if !self.st.claude_on() {
+            return;
+        }
+        self.st.now = self.st.now.max(clock::mono());
+        let project = if e.project.is_empty() { "Claude Code".to_string() } else { e.project.clone() };
+        let open = Some(NoticeAction::OpenPage(PageKind::Claude));
+        let change = self.st.claude.apply(e, self.st.now);
+        // Only the rare changes are logged (hooks run on every tool call).
+        if change != Change::None {
+            pinfo!("claude: {project} {}", if change == Change::NowWaiting { "waits" } else { "finished" });
+        }
+        match change {
+            Change::NowWaiting => self.st.notify(Icon::Ai, self.st.accent, "Claude is waiting", project, 6.0, open),
+            Change::NowDone => self.st.notify(Icon::Ai, palette::GREEN, "Claude finished", project, 4.0, open),
+            Change::None => {}
+        }
+        self.request_frame();
+    }
+
     fn on_recorder_message(&mut self, m: poni_core::recorder::Message, sender: isize) -> bool {
         use poni_core::recorder::{Message, Phase};
         // Only an installed recorder that reads the Record page's links
@@ -3066,6 +3157,7 @@ impl App {
         let gone = match self.st.page {
             PageKind::System => !self.st.system_on(),
             PageKind::Downloads => !self.st.downloader_on(),
+            PageKind::Claude => !self.st.claude_on(),
             PageKind::Notifications => !self.st.notifications_on(),
             PageKind::Ai => !self.st.ai_usage_on(),
             _ => false,
@@ -3530,6 +3622,13 @@ impl App {
         }
         if let Some(n) = &self.st.notice {
             consider(n.until);
+        }
+        // Claude Code sessions change by themselves only when one goes quiet
+        // (idle after a while, forgotten later): one wake at the next such
+        // moment, none while no session is known.
+        self.st.claude.prune(now);
+        if let Some(t) = self.st.claude.next_deadline(now) {
+            consider(t + 0.005);
         }
         // While hidden for a full-screen app only the phase end matters.
         let visible = !self.fullscreen_hidden;

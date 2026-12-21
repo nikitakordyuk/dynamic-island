@@ -8,6 +8,7 @@
 //! phone), so the tests can drive them over real sockets.
 
 pub mod addons;
+pub mod claude_code;
 pub mod applemusic;
 pub mod datetime;
 pub mod downloads;
