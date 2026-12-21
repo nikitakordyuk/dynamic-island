@@ -15,7 +15,7 @@ commit on `slim-down-rebrand`.
   - Files: `.github/workflows/`, `site/`, `server/`, `installer/`, `docs/`, `tools/`
   - Covers: R12
   - Verify: `git ls-files` review; build still passes
-- [ ] **3. Remove the Mac app**
+- [x] **3. Remove the Mac app**
   - Files: `crates/poni/src/mac/`, `main.rs`, `cfg(macos)` code, `crates/poni/Cargo.toml`, `poni-core/src/addons.rs`
   - Covers: R1
   - Verify: build + tests
@@ -54,3 +54,10 @@ commit on `slim-down-rebrand`.
 - Task 2: `site/` and `tools/make_world_places.py` stay until task 8 (prayer tests read `site/places`).
   `tools/tokens.py` + `design/` removed (they only fed the website). CI-only smoke/weight scripts removed with
   the author's CI; `ci.yml` rewritten as one Windows job (test, clippy, notices check, release build).
+- Smoke check per task: a debug build started for 8 s (scratch script), not a release build each time; release
+  builds run at the end (task 15). Tests run per task.
+- Task 3: `poni-core::mediaremote` (Mac now-playing) and `third_party/mediaremote-adapter` removed; the Downloader
+  is now one Windows add-on (`DOWNLOADER`). `tools/build-ffmpeg-min.sh` restored: it documents how the
+  Downloader's `ffmpeg.exe` (from the author's `addon-downloader-1` pre-release) is built. Leftover
+  `cfg!(target_os = "macos")` branches in shared files are dead code on Windows; they go with their files or in
+  the rebrand task. Tests: poni 361, poni-core 582 (−6 Mac media tests), diorama 21, usage 208.

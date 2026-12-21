@@ -24,7 +24,6 @@ pub mod ielts;
 pub mod look;
 pub mod lrc;
 pub mod lrclib;
-pub mod mediaremote;
 pub mod notes;
 pub mod notes_live;
 pub mod notifications;
