@@ -1,6 +1,6 @@
 //! The Settings window's content: every setting Oyenza Studio has, in a
 //! sidebar of sections (General, Appearance, Island, Music and lyrics,
-//! Pop-ups, Tabs, Add-ons, Focus, Prayer, AI, Oyenza, About), called
+//! Pop-ups, Tabs, Add-ons, Focus, AI, Oyenza, About), called
 //! Advanced settings. The last row of the island's Settings page (behind
 //! the gear) and the menu's Advanced settings… open it, in a window of its
 //! own: on Windows a borderless one (`settings_host.rs`), on the Mac a real
@@ -29,7 +29,7 @@ use crate::state::AppState;
 use crate::ui::{wid, wid_n, CursorKind, Hit, Input, MouseButton, PillStyle, Ui, PILL_SMALL};
 use crate::version::VERSION;
 use poni_core::geom::{palette, Color, Point, Rect};
-use poni_core::settings::{IdleStyle, MonitorChoice, PrayerFollow, PrayerSound, Theme};
+use poni_core::settings::{IdleStyle, MonitorChoice, Theme};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -153,14 +153,13 @@ pub enum Section {
     Tabs,
     Addons,
     Focus,
-    Prayer,
     Ai,
     Oyenza,
     About,
 }
 
 impl Section {
-    pub const ALL: [Section; 12] = [
+    pub const ALL: [Section; 11] = [
         Section::General,
         Section::Appearance,
         Section::Island,
@@ -169,8 +168,7 @@ impl Section {
         Section::Tabs,
         Section::Addons,
         Section::Focus,
-        Section::Prayer,
-        Section::Ai,
+            Section::Ai,
         Section::Oyenza,
         Section::About,
     ];
@@ -185,7 +183,6 @@ impl Section {
             Section::Tabs => "Tabs",
             Section::Addons => "Add-ons",
             Section::Focus => "Focus",
-            Section::Prayer => "Prayer times",
             Section::Ai => "AI usage",
             Section::Oyenza => "Oyenza account",
             Section::About => "About",
@@ -203,7 +200,6 @@ impl Section {
             Section::Tabs => "tabs",
             Section::Addons => "addons",
             Section::Focus => "focus",
-            Section::Prayer => "prayer",
             Section::Ai => "ai",
             Section::Oyenza => "oyenza",
             Section::About => "about",
@@ -220,7 +216,6 @@ impl Section {
             Section::Tabs => Icon::App,
             Section::Addons => Icon::Addons,
             Section::Focus => Icon::Timer,
-            Section::Prayer => Icon::Moon,
             Section::Ai => Icon::Ai,
             Section::Oyenza => Icon::Oyenza,
             Section::About => Icon::Gear,
@@ -238,18 +233,15 @@ impl Section {
             Section::Tabs => palette::GREEN,
             Section::Addons => Color::hex(0x0A84FF),
             Section::Focus => palette::ORANGE,
-            Section::Prayer => Color::hex(0x30B0A0),
             Section::Ai => palette::PURPLE,
             Section::Oyenza => palette::ORANGE,
             Section::About => Color::hex(0x8E8E93),
         }
     }
 
-    /// Prayer times has a section only while its add-on is
-    /// on, AI usage only with Studio Pro.
+    /// AI usage has a section only with Studio Pro.
     pub fn shown(self, st: &AppState) -> bool {
         match self {
-            Section::Prayer => st.prayer_on(),
             Section::Ai => st.ai_usage_on(),
             _ => true,
         }
@@ -294,11 +286,6 @@ pub enum Key {
     LongEvery,
     AutoBreaks,
     AutoFocus,
-    PrayerSound,
-    PrayerCountdown,
-    PrayerPause,
-    PrayerFollow,
-    PrayerCalendar,
     AiNotices,
     AiNear,
     SettingsFile,
@@ -368,9 +355,6 @@ const HOVER: [(u32, &str); 3] = [(120, "Quick"), (220, "Normal"), (450, "Slow")]
 const CLOSE: [(u32, &str); 3] = [(0, "At once"), (400, "Short"), (1000, "Long")];
 const DISPLAYS: [(MonitorChoice, &str); 2] = [(MonitorChoice::Primary, "Main display"), (MonitorChoice::Cursor, "Under the pointer")];
 const FULLSCREEN: [(bool, &str); 2] = [(true, "Hide"), (false, "Stay on top")];
-const SOUNDS: [(PrayerSound, &str); 3] = [(PrayerSound::Adzan, "Adzan"), (PrayerSound::Tone, "Tone"), (PrayerSound::Silent, "Silent")];
-/// Whose times and Hijri dates (the Prayer page's place picker has the same).
-const FOLLOWS: [(PrayerFollow, &str); 2] = [(PrayerFollow::Kemenag, "Kemenag"), (PrayerFollow::Muhammadiyah, "Muhammadiyah (KHGT)")];
 const THEMES: [(Theme, &str, &str); 5] = [
     (Theme::Classic, "Classic", "A black island at the top edge"),
     (Theme::Oyen, "Oyen", "Oyen lives in the island"),
@@ -543,30 +527,6 @@ pub fn blocks(section: Section, st: &AppState) -> Vec<Block> {
                 ),
             ]
         }
-        Section::Prayer => {
-            let p = &s.prayer;
-            let countdown = if p.remind_before_min == 0 { "Off".to_string() } else { minutes(p.remind_before_min) };
-            let follow_sub = match p.follow {
-                PrayerFollow::Kemenag => "Kemenag's times, the government's Hijri dates",
-                PrayerFollow::Muhammadiyah => "Majelis Tarjih's times, the KHGT calendar",
-            };
-            vec![
-                Block::Group(
-                    Some("Times and Hijri dates"),
-                    vec![item(Key::PrayerCalendar, "Follow", Some(follow_sub), Ctl::Choice(names(&FOLLOWS), chosen(&FOLLOWS, p.follow)))],
-                ),
-                Block::Group(
-                    Some("When it's time"),
-                    vec![
-                        item(Key::PrayerSound, "Sound", Some("Subuh plays the tone"), Ctl::Choice(names(&SOUNDS), chosen(&SOUNDS, p.sound))),
-                        switch(Key::PrayerPause, "Pause music for the adzan", None, p.pause_music),
-                        item(Key::PrayerCountdown, "Countdown before each prayer", Some("On the closed island"), Ctl::Stepper(countdown)),
-                    ],
-                ),
-                Block::Group(Some("Place"), vec![switch(Key::PrayerFollow, "Follow my location", Some("Windows' location picks the nearest place"), p.follow_location)]),
-                Block::Note("Pick a place by hand on the island's Prayer page."),
-            ]
-        }
         Section::Ai => {
             let u = &s.usage;
             let mut rows = vec![switch(Key::AiNotices, "Heads-up notices", Some("When a plan's limit gets close, runs out or comes back"), u.notices)];
@@ -693,17 +653,6 @@ pub fn apply(st: &mut AppState, key: Key, act: Act) {
         Key::LongEvery => s.pomodoro.long_every = (s.pomodoro.long_every as i32 + step).clamp(0, 12) as u32,
         Key::AutoBreaks => s.pomodoro.auto_start_breaks = !s.pomodoro.auto_start_breaks,
         Key::AutoFocus => s.pomodoro.auto_start_focus = !s.pomodoro.auto_start_focus,
-        Key::PrayerSound => match act {
-            Act::Pick(i) if i < SOUNDS.len() => s.prayer.sound = SOUNDS[i].0,
-            _ => return,
-        },
-        Key::PrayerCountdown => s.prayer.remind_before_min = step_min(s.prayer.remind_before_min, step, 0, 60),
-        Key::PrayerPause => s.prayer.pause_music = !s.prayer.pause_music,
-        Key::PrayerFollow => s.prayer.follow_location = !s.prayer.follow_location,
-        Key::PrayerCalendar => match act {
-            Act::Pick(i) if i < FOLLOWS.len() => s.prayer.follow = FOLLOWS[i].0,
-            _ => return,
-        },
         Key::AiNotices => s.usage.notices = !s.usage.notices,
         Key::AiNear => s.usage.near_pct = (s.usage.near_pct as i32 + step * 5).clamp(50, 95) as u8,
         Key::SettingsFile => {
@@ -879,7 +828,7 @@ impl View {
     /// Draw the window on `c` for `st`, light or dark.
     pub fn draw(&mut self, c: &mut Canvas, st: &mut AppState, now: f64, frame: Frame, light: bool) -> Painted {
         self.dirty = false;
-        // A section that went away (Prayer times switched off) is General.
+        // A section that went away (an add-on switched off) is General.
         if !self.section.shown(st) {
             self.section = Section::General;
             self.scroll = Scroll::default();
@@ -1691,20 +1640,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn prayer_times_picks_kemenag_or_muhammadiyah() {
-        let mut st = state();
-        let row = |st: &AppState| blocks(Section::Prayer, st).into_iter().find_map(|b| match b {
-            Block::Group(_, items) => items.into_iter().find(|i| i.key == Key::PrayerCalendar),
-            _ => None,
-        });
-        assert_eq!(row(&st).map(|i| i.ctl), Some(Ctl::Choice(vec!["Kemenag", "Muhammadiyah (KHGT)"], Some(0))));
-        apply(&mut st, Key::PrayerCalendar, Act::Pick(1));
-        assert_eq!(st.settings.prayer.follow, PrayerFollow::Muhammadiyah);
-        assert_eq!(row(&st).map(|i| i.ctl), Some(Ctl::Choice(vec!["Kemenag", "Muhammadiyah (KHGT)"], Some(1))));
-        apply(&mut st, Key::PrayerCalendar, Act::Pick(0));
-        assert_eq!(st.settings.prayer.follow, PrayerFollow::Kemenag);
-    }
 
     #[test]
     fn steppers_stay_in_range() {
@@ -1721,10 +1656,9 @@ mod tests {
         for _ in 0..100 {
             apply(&mut st, Key::Width, Act::Step(-1));
             apply(&mut st, Key::FocusMin, Act::Step(-1));
-            apply(&mut st, Key::PrayerCountdown, Act::Step(-1));
         }
         let s = &st.settings;
-        assert_eq!((s.expanded_width, s.pomodoro.focus_min, s.prayer.remind_before_min), (480.0, 1, 0));
+        assert_eq!((s.expanded_width, s.pomodoro.focus_min), (480.0, 1));
         // Minutes go by five, and by one below five.
         assert_eq!((step_min(25, -1, 1, 180), step_min(5, -1, 1, 180), step_min(3, 1, 1, 180), step_min(5, 1, 1, 180)), (20, 4, 4, 10));
     }
@@ -1780,19 +1714,11 @@ mod tests {
         assert!(st.notifications_on());
     }
 
-    #[test]
-    fn prayer_has_a_section_only_while_its_add_on_is_on() {
-        let st = state();
-        assert!(!sections(&st).contains(&Section::Prayer));
-        assert_eq!(sections(&st).first(), Some(&Section::General));
-        assert_eq!(sections(&st).last(), Some(&Section::About));
-    }
 
     #[test]
     fn the_sidebar_has_room_for_every_section_at_full_height() {
         // Every section but About is a row from the top, About sits 12 DIPs
-        // above the card's bottom (`draw_sidebar`), with Prayer times,
-        // Caffeine and AI usage all shown. The Mac's window buttons take
+        // above the card's bottom (`draw_sidebar`), with AI usage shown. The Mac's window buttons take
         // `TITLEBAR` (28) of its 600.
         let rows = (Section::ALL.len() - 1) as f32;
         let last = NAV_Y + rows * (NAV_H + NAV_GAP) - NAV_GAP;

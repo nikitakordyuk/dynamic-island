@@ -20,7 +20,6 @@ pub mod media;
 pub mod notes;
 pub mod notifications;
 pub mod oyenza;
-pub mod prayer;
 pub mod record;
 pub mod script;
 pub mod settings;
@@ -84,8 +83,6 @@ pub enum PageKind {
     /// Screen recording with Oyenza Studio Recorder, while its add-on is on
     /// ([`tabs`]): what to record, then the recording under way.
     Record,
-    /// Prayer times, while that add-on is on ([`tabs`]).
-    Prayer,
     /// Links to save as video or sound, while the Downloader add-on is on ([`tabs`]).
     Downloads,
     /// Which apps' notifications show on the island, while Notifications is
@@ -101,7 +98,7 @@ pub enum PageKind {
 impl PageKind {
     /// The tab row's order: the island's own pages, Oyenza, then the
     /// add-ons' pages and the "+".
-    pub const ALL: [PageKind; 18] = [
+    pub const ALL: [PageKind; 17] = [
         PageKind::Media,
         PageKind::Today,
         PageKind::Shelf,
@@ -115,7 +112,6 @@ impl PageKind {
         PageKind::System,
         PageKind::Script,
         PageKind::Record,
-        PageKind::Prayer,
         PageKind::Downloads,
         PageKind::Notifications,
         PageKind::Addons,
@@ -137,7 +133,6 @@ impl PageKind {
             PageKind::Script => "script",
             PageKind::Record => "record",
             PageKind::Oyenza => "oyenza",
-            PageKind::Prayer => "prayer",
             PageKind::Downloads => "downloads",
             PageKind::Notifications => "notifications",
             PageKind::Addons => "addons",
@@ -166,7 +161,6 @@ impl PageKind {
             PageKind::Script => "Script",
             PageKind::Record => "Record",
             PageKind::Oyenza => "Oyenza",
-            PageKind::Prayer => "Prayer",
             PageKind::Downloads => "Downloads",
             PageKind::Notifications => "Notifications",
             PageKind::Addons => "Add-ons",
@@ -189,7 +183,6 @@ impl PageKind {
             PageKind::Script => Icon::Script,
             PageKind::Record => Icon::Recorder,
             PageKind::Oyenza => Icon::Wallet,
-            PageKind::Prayer => Icon::Moon,
             PageKind::Downloads => Icon::Download,
             PageKind::Notifications => Icon::Bell,
             PageKind::Addons => Icon::Addons,
@@ -225,7 +218,7 @@ impl PageKind {
 
 /// The tabs in the header: every page but Settings, AI only with Studio Pro,
 /// and Health, IELTS, Notes,
-/// System, Script, Record, Prayer and Stocks only while their add-ons are on.
+/// System, Script and Record only while their add-ons are on.
 /// Music, Today, Shelf, Tasks and Focus unless Settings took them off the
 /// row; one of those still shows while its page is open (a file dropped on
 /// the island opens the Shelf). Notifications wherever the copy can read
@@ -264,7 +257,6 @@ fn row(st: &AppState, open: Option<PageKind>) -> Vec<PageKind> {
             PageKind::Notes => st.notes_on(),
             PageKind::Ai => st.ai_usage_on(),
             PageKind::System => st.system_on(),
-            PageKind::Prayer => st.prayer_on(),
             PageKind::Script => st.script_on(),
             PageKind::Downloads => st.downloader_on(),
             PageKind::Record => st.record_on(),
@@ -298,7 +290,6 @@ pub fn content_height(p: PageKind, st: &AppState) -> f32 {
         PageKind::Script => script::height(st),
         PageKind::Record => record::height(st),
         PageKind::Oyenza => oyenza::height(st),
-        PageKind::Prayer => prayer::height(st),
         PageKind::Downloads => downloads::height(st),
         PageKind::Notifications => notifications::height(st),
         PageKind::Addons => addons::height(st),
@@ -318,7 +309,6 @@ pub fn next_wake(page: PageKind, st: &AppState) -> Option<f64> {
         PageKind::Settings => settings::next_wake(st),
         PageKind::Script => script::next_wake(st),
         PageKind::Record => record::next_wake(st),
-        PageKind::Prayer => prayer::next_wake(st),
         PageKind::Today => today::next_wake(st),
         PageKind::Downloads => downloads::next_wake(st),
         PageKind::Ielts => ielts::next_wake(st),
@@ -438,7 +428,6 @@ pub(crate) fn draw_page(ui: &mut Ui, st: &mut AppState, area: Rect, page: PageKi
         PageKind::Script => script::draw(ui, st, area),
         PageKind::Record => record::draw(ui, st, area),
         PageKind::Oyenza => oyenza::draw(ui, st, area),
-        PageKind::Prayer => prayer::draw(ui, st, area),
         PageKind::Downloads => downloads::draw(ui, st, area),
         PageKind::Notifications => notifications::draw(ui, st, area),
         PageKind::Addons => addons::draw(ui, st, area),
@@ -940,20 +929,6 @@ mod tests {
         assert!(today::next_wake(&st).is_some_and(|t| t > st.now && t <= st.now + 60.0));
     }
 
-    #[test]
-    fn prayer_has_a_tab_only_while_its_add_on_is_on_and_ready() {
-        let mut st = state();
-        assert!(!tabs(&st).contains(&PageKind::Prayer));
-        st.addons.insert("sholat", poni_core::addons::Status::Ready);
-        assert!(!tabs(&st).contains(&PageKind::Prayer), "no places read yet");
-        let list = poni_core::prayer::PlaceList::parse(r#"{"places":[]}"#).unwrap();
-        st.prayer.places = Some(std::sync::Arc::new(list));
-        let row = tabs(&st);
-        assert_eq!(&row[row.len() - 2..], &[PageKind::Prayer, PageKind::Addons]);
-        assert!(content_height(PageKind::Prayer, &st) <= content_height(PageKind::Tasks, &st));
-        st.addons.insert("sholat", poni_core::addons::Status::Downloading { done: 1, total: 2 });
-        assert!(!tabs(&st).contains(&PageKind::Prayer));
-    }
 
     #[test]
     fn ielts_has_a_tab_only_while_its_add_on_is_on_after_health() {

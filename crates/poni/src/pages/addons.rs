@@ -139,7 +139,6 @@ fn status(st: &AppState, a: &Addon) -> Status {
 /// Each add-on's icon on its badge.
 fn icon(a: &Addon) -> Icon {
     match a.id {
-        "sholat" => Icon::Moon,
         "ja" => Icon::Lyrics,
         "script" => Icon::Script,
         "system" => Icon::Gauge,

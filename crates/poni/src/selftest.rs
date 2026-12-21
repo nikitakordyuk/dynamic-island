@@ -40,10 +40,7 @@
 //! their own times), whenever CI runs it; PONI_SELFTEST_DIORAMA=night holds
 //! them at 21:30 instead: every scene in the night look.
 //!
-//! PONI_SELFTEST_PRAYER_AT=HH:MM shows the Prayer page at that time of the
-//! day (the other Prayer scenes stay 8 minutes before Ashar).
-//!
-//! PONI_SELFTEST_ADDONS=download also downloads the Prayer times add-on's
+//! PONI_SELFTEST_ADDONS=download also downloads the add-ons'
 //! files from their release while the scenes run and checks each one
 //! (`addon-download`; Windows CI only, it needs github.com).
 
@@ -58,11 +55,11 @@ use crate::pages::{self, PageKind};
 use crate::paths;
 use crate::png;
 use crate::state::{
-    AgendaState, AppState, CityFile, FpsAccess, GameState, Hud, HudKind, InlineAction, Locate, LyricsState, LyricsStatus, MediaSession, Notice, NoticeAction, OyenzaLink,
-    OyenzaState, PhoneAsk, PairedPhone, PhoneDrop, PhoneTransfer, PhoneView, PowerState, PrayerState, SysStats, VolumeState,
+    AgendaState, AppState, FpsAccess, GameState, Hud, HudKind, InlineAction, LyricsState, LyricsStatus, MediaSession, Notice, NoticeAction, OyenzaLink,
+    OyenzaState, PhoneAsk, PairedPhone, PhoneDrop, PhoneTransfer, PhoneView, PowerState, SysStats, VolumeState,
 };
 use crate::ui::wid;
-use poni_core::addons::{Status as AddonStatus, DOWNLOADER, HEALTH, IELTS, MEETING_NOTES, PRAYER_TIMES, SCRIPT_READER, SYSTEM};
+use poni_core::addons::{Status as AddonStatus, DOWNLOADER, HEALTH, IELTS, MEETING_NOTES, SCRIPT_READER, SYSTEM};
 use poni_core::notifications::NotificationSettings;
 use poni_core::datetime::{days_from_civil, LocalDateTime};
 use poni_core::geom::{palette, Color, Point, Rect};
@@ -70,10 +67,9 @@ use poni_core::health::{HealthDay, HealthSnapshot, HealthSource};
 use poni_core::lrc::{parse_lrc, Lyrics};
 use poni_core::oyenza::{Activity, Bill, Day, DayPick, Saved, Seen, Txn, WalletRef};
 use poni_core::phonedrop::QrMatrix;
-use poni_core::prayer::{PlaceList, World};
 use poni_core::pomodoro::{Phase as PomoPhase, RunState};
 use poni_core::power::{PowerReading, PsuReading, Rail};
-use poni_core::settings::{IdleStyle, PrayerFollow, Theme};
+use poni_core::settings::{IdleStyle, Theme};
 use poni_core::shelf::ShelfItem;
 use poni_core::frames::FrameRate;
 use poni_core::sysmon::{
@@ -949,91 +945,6 @@ fn sample_notes() -> poni_core::notes::Saved {
     Saved { notes, file: "2026-10-29 14.05 Studio launch plan.md".into(), started }
 }
 
-/// Prayer times for its scenes: on, in Kota Jakarta (Edinburgh, picked by
-/// hand, for `PrayerWorld`), its clock 8 minutes before today's Ashar (the
-/// real lists arrive with the add-on's download; these few places are
-/// copied from them).
-fn seed_prayer(st: &mut AppState, scene: Scene, until: f64) {
-    let on = matches!(
-        scene,
-        Scene::Page(PageKind::Prayer)
-            | Scene::PrayerPicker
-            | Scene::PrayerCountdown
-            | Scene::PrayerNotice
-            | Scene::PrayerPickerWorld
-            | Scene::PrayerWorld
-            | Scene::PrayerOk
-            | Scene::PrayerMuhammadiyah
-            | Scene::PrayerPickerFollow
-    );
-    if !on {
-        st.prayer = PrayerState::default();
-        return;
-    }
-    st.addons.insert(PRAYER_TIMES.id, AddonStatus::Ready);
-    if st.prayer.places.is_none() {
-        let list = PlaceList::parse(SAMPLE_PLACES).expect("sample places");
-        st.prayer.places = Some(std::sync::Arc::new(list));
-    }
-    let world = World::parse(poni_core::prayer::world::SAMPLE.into()).expect("sample world places");
-    let list = st.prayer.places.clone().expect("places");
-    st.prayer.place = if scene == Scene::PrayerWorld { world.place(0) } else { list.find("jakarta").cloned() };
-    st.settings.prayer.world_place = st.prayer.place.as_ref().and_then(|p| p.world_lines.clone());
-    // The website's "ed" file, as if it had come.
-    st.prayer.cities = [("ed".to_string(), CityFile::Here(std::sync::Arc::new(world)))].into();
-    st.prayer.found = None;
-    st.settings.prayer.follow_location = scene != Scene::PrayerWorld;
-    st.prayer.suggested = false;
-    st.prayer.locate = Locate::Found { km: 2.0 };
-    st.prayer.located_at = Some(st.unix);
-    st.settings.prayer.follow = if scene == Scene::PrayerMuhammadiyah { PrayerFollow::Muhammadiyah } else { PrayerFollow::Kemenag };
-    st.prayer.picking = matches!(scene, Scene::PrayerPicker | Scene::PrayerPickerWorld | Scene::PrayerPickerFollow);
-    st.prayer.query = match scene {
-        Scene::PrayerPicker => "band".into(),
-        Scene::PrayerPickerWorld => "edin".into(),
-        _ => String::new(),
-    };
-    let site = st.prayer_site().expect("the place's site");
-    let today = site.local_day(st.unix);
-    let ashar = poni_core::prayer::day_times(&site, today).expect("today's times").ashar;
-    // PONI_SELFTEST_PRAYER_AT=HH:MM: the Prayer page at that time of
-    // Jakarta's day instead (pictures of the night side: the moon on the arc).
-    let at = std::env::var("PONI_SELFTEST_PRAYER_AT").ok().filter(|_| scene == Scene::Page(PageKind::Prayer)).and_then(|v| {
-        let (h, m) = v.trim().split_once(':')?;
-        Some(h.parse::<i64>().ok()? * 3600 + m.parse::<i64>().ok()? * 60)
-    });
-    st.prayer.clock_shift = match at {
-        Some(secs) => site.midnight(today) + secs - st.unix,
-        None => ashar - 8 * 60 - st.unix,
-    };
-    st.prayer.handled_until = Some(st.prayer_now());
-    st.prayer.adzan = scene == Scene::PrayerNotice;
-    if scene == Scene::PrayerNotice {
-        let place = st.prayer.place.as_ref().map_or(String::new(), |p| p.label.clone());
-        st.notice = Some(Notice {
-            icon: Icon::Moon,
-            color: st.accent,
-            title: crate::pages::prayer::moment_title(poni_core::prayer::Prayer::Ashar),
-            title_dim: String::new(),
-            subtitle: format!("{} \u{b7} {place}", site.hhmm(ashar)),
-            until,
-            action: Some(NoticeAction::OpenPage(PageKind::Prayer)),
-            inline: Some(InlineAction::StopAdzan),
-            reveal: None,
-        });
-    }
-}
-
-const SAMPLE_PLACES: &str = r#"{"places":[
-    {"id":"jakarta","label":"Kota Jakarta","kind":"kota","prov":"DKI Jakarta","lat":-6.1833,"lng":106.8333,"tz":"Asia/Jakarta"},
-    {"id":"banda-aceh","label":"Kota Banda Aceh","kind":"kota","prov":"Aceh","lat":5.55,"lng":95.3167,"tz":"Asia/Jakarta"},
-    {"id":"bandar-lampung","label":"Kota Bandar Lampung","kind":"kota","prov":"Lampung","lat":-5.4167,"lng":105.2667,"tz":"Asia/Jakarta"},
-    {"id":"kab-bandung","label":"Kab. Bandung","kind":"kab","prov":"Jawa Barat","lat":-7.0167,"lng":107.5333,"tz":"Asia/Jakarta","h0":-2},
-    {"id":"bandung","label":"Kota Bandung","kind":"kota","prov":"Jawa Barat","lat":-6.9,"lng":107.6167,"tz":"Asia/Jakarta","h0":-2},
-    {"id":"kab-bandung-barat","label":"Kab. Bandung Barat","kind":"kab","prov":"Jawa Barat","lat":-6.85,"lng":107.5167,"tz":"Asia/Jakarta","h0":-2},
-    {"id":"makkah","label":"Makkah","kind":"abroad","prov":"Arab Saudi","lat":21.4225,"lng":39.8261,"tz":"Asia/Riyadh","method":"ummalqura"}
-]}"#;
-
 fn fake_power(plugged: bool) -> PowerState {
     PowerState { has_battery: true, percent: 76, charging: plugged, on_ac: plugged, saver: false }
 }
@@ -1108,24 +1019,14 @@ enum Scene {
     PairedNotice,
     /// System page: the graphics card.
     SystemGpu,
-    /// Add-ons: Prayer times downloading.
+    /// Add-ons: the Downloader downloading.
     AddonsDownloading,
-    /// Add-ons: Prayer times on, its files in place.
+    /// Add-ons: the Downloader on, its files in place.
     AddonsOn,
     /// Add-ons: switched on without internet.
     AddonsOffline,
     /// Add-ons: a file came back wrong.
     AddonsFailed,
-    /// Prayer times: the place picker, "band" typed.
-    PrayerPicker,
-    /// Prayer times: the collapsed countdown, 8 minutes before Ashar.
-    PrayerCountdown,
-    /// Prayer times: Ashar's time came, the adzan playing.
-    PrayerNotice,
-    /// Prayer times: the place picker, "edin" typed (cities abroad).
-    PrayerPickerWorld,
-    /// Prayer times in Edinburgh, picked by hand (a city abroad, its method beside its name).
-    PrayerWorld,
     /// The Oyenza page on yesterday (a dot on Today: something new there).
     OyenzaYesterday,
     /// The Oyenza page on tomorrow's bills.
@@ -1198,9 +1099,6 @@ enum Scene {
     AddonsDownloader,
     /// The closed island while a download runs: its pill.
     DownloadActivity,
-    /// Prayer times: the countdown 8 minutes before Ashar over a song with
-    /// synced lyrics, its OK pressed (`Phase::PressOk`): the song's line again.
-    PrayerOk,
     /// Notifications (the Store copy): a WhatsApp message on the closed island...
     MessageNotice,
     /// ...with "Message text" switched off: it waits for Show.
@@ -1268,12 +1166,6 @@ enum Scene {
     AddonsProUntil,
     /// IELTS: the server says the account has no Studio Pro.
     IeltsProRequired,
-    /// Prayer times in Jakarta following Muhammadiyah: Majelis Tarjih's
-    /// times, the KHGT date, "Muhammadiyah" beside the place.
-    PrayerMuhammadiyah,
-    /// Prayer times: the place picker with nothing typed, the row choosing
-    /// Kemenag's or Muhammadiyah's times and dates at its bottom.
-    PrayerPickerFollow,
     /// A song playing on the closed island, which a real press, a move
     /// sideways and the release drag to the right (`Phase::Drag`): it
     /// stays closed there, and a click on it there still opens it.
@@ -1414,13 +1306,6 @@ const SCENES: &[Scene] = &[
     Scene::AddonsOn,
     Scene::AddonsOffline,
     Scene::AddonsFailed,
-    // Prayer times on, its clock 8 minutes before today's Ashar in Jakarta.
-    Scene::Page(PageKind::Prayer),
-    Scene::PrayerPicker,
-    Scene::PrayerCountdown,
-    Scene::PrayerNotice,
-    Scene::PrayerPickerWorld,
-    Scene::PrayerWorld,
     Scene::OyenzaYesterday,
     Scene::OyenzaTomorrow,
     Scene::OyenzaMoneyOut,
@@ -1473,8 +1358,6 @@ const SCENES: &[Scene] = &[
     Scene::DownloadsEmpty,
     Scene::AddonsDownloader,
     Scene::DownloadActivity,
-    // The prayer countdown's OK, pressed: the closed island sings again.
-    Scene::PrayerOk,
     // Notifications (the Store copy): a message on the closed island (shown,
     // and waiting for Show), then its page once Windows allows it, before
     // Windows was asked, and with no package.
@@ -1531,10 +1414,6 @@ const SCENES: &[Scene] = &[
     Scene::AddonsAboutSignedIn,
     Scene::AddonsProUntil,
     Scene::IeltsProRequired,
-    // Prayer times following Muhammadiyah (its times and the KHGT date), and
-    // the place picker before anything is typed: the Kemenag / Muhammadiyah row.
-    Scene::PrayerMuhammadiyah,
-    Scene::PrayerPickerFollow,
     // Meeting notes' live words, all made up (`seed_notes`, nothing records
     // and no line is opened): the words while Oyen listens, the same while
     // the line reconnects, and the page before a meeting with the switch on.
@@ -1591,11 +1470,6 @@ impl Scene {
             Scene::AddonsOn => "page-addons-on".into(),
             Scene::AddonsOffline => "page-addons-offline".into(),
             Scene::AddonsFailed => "page-addons-failed".into(),
-            Scene::PrayerPicker => "page-prayer-picker".into(),
-            Scene::PrayerCountdown => "prayer-countdown".into(),
-            Scene::PrayerNotice => "prayer-notice".into(),
-            Scene::PrayerPickerWorld => "page-prayer-picker-world".into(),
-            Scene::PrayerWorld => "page-prayer-world".into(),
             Scene::OyenzaYesterday => "page-oyenza-yesterday".into(),
             Scene::OyenzaTomorrow => "page-oyenza-tomorrow".into(),
             Scene::OyenzaMoneyOut => "oyenza-money-out".into(),
@@ -1628,7 +1502,6 @@ impl Scene {
             Scene::DownloadsEmpty => "page-downloads-empty".into(),
             Scene::AddonsDownloader => "page-addons-downloader".into(),
             Scene::DownloadActivity => "download-activity".into(),
-            Scene::PrayerOk => "prayer-countdown-ok".into(),
             Scene::MessageNotice => "message-notice".into(),
             Scene::MessageHidden => "message-hidden-notice".into(),
             Scene::NotifyAsk => "page-notifications-ask".into(),
@@ -1657,8 +1530,6 @@ impl Scene {
             Scene::AddonsAboutSignedIn => "page-addons-about-signed-in".into(),
             Scene::AddonsProUntil => "page-addons-pro-until".into(),
             Scene::IeltsProRequired => "page-ielts-pro-required".into(),
-            Scene::PrayerMuhammadiyah => "page-prayer-muhammadiyah".into(),
-            Scene::PrayerPickerFollow => "page-prayer-picker-follow".into(),
             Scene::IslandDrag => "island-dragged".into(),
             Scene::IslandOpenAtEdge => "island-open-at-edge".into(),
         }
@@ -1691,7 +1562,6 @@ impl Scene {
             | Scene::SystemPowerEstimate => Some(PageKind::System),
             Scene::ShelfPairing | Scene::ShelfPaired | Scene::ShelfPairedPhones => Some(PageKind::Shelf),
             Scene::AddonsDownloading | Scene::AddonsOn | Scene::AddonsOffline | Scene::AddonsFailed => Some(PageKind::Addons),
-            Scene::PrayerPicker | Scene::PrayerPickerWorld | Scene::PrayerWorld | Scene::PrayerMuhammadiyah | Scene::PrayerPickerFollow => Some(PageKind::Prayer),
             Scene::ScriptReading | Scene::ScriptRecorder => Some(PageKind::Script),
             Scene::TodayDay | Scene::TodayNoApps | Scene::TodayTiles | Scene::TodayOff | Scene::TodayPicked => Some(PageKind::Today),
             Scene::RecordLive => Some(PageKind::Record),
@@ -1715,6 +1585,12 @@ impl Scene {
     /// own scenes only: the other Add-ons pictures keep their rows.
     fn downloader(self) -> bool {
         matches!(self, Scene::Page(PageKind::Downloads) | Scene::DownloadsEmpty | Scene::AddonsDownloader | Scene::DownloadActivity | Scene::AddonsPro)
+            || self.addon_state()
+    }
+
+    /// The Add-ons page showing one state of the Downloader's download.
+    fn addon_state(self) -> bool {
+        matches!(self, Scene::AddonsDownloading | Scene::AddonsOn | Scene::AddonsOffline | Scene::AddonsFailed)
     }
 
     /// Signed in to an account with Studio Pro: the Downloader's own scenes
@@ -1726,6 +1602,10 @@ impl Scene {
                 | Scene::DownloadsEmpty
                 | Scene::AddonsDownloader
                 | Scene::DownloadActivity
+                | Scene::AddonsDownloading
+                | Scene::AddonsOn
+                | Scene::AddonsOffline
+                | Scene::AddonsFailed
                 | Scene::Ai(_)
                 | Scene::AddonsProUntil
         )
@@ -1807,7 +1687,7 @@ impl Scene {
     }
 
     fn media_playing(self) -> bool {
-        matches!(self, Scene::Media | Scene::MediaTimer | Scene::MediaLyric | Scene::AsideLyric | Scene::AsidePeek | Scene::PrayerOk | Scene::IslandDrag) || self.expanded()
+        matches!(self, Scene::Media | Scene::MediaTimer | Scene::MediaLyric | Scene::AsideLyric | Scene::AsidePeek | Scene::IslandDrag) || self.expanded()
     }
 
     /// The island is off the middle of the screen.
@@ -1907,8 +1787,7 @@ static RESTS: [Rest; 15] = [
 ];
 
 /// The sun's hours in every Diorama picture, in minutes of the day: six to
-/// six, the house's own day (`pill::diorama`), as no scene that rests has a
-/// place for the Prayer times add-on to take them from.
+/// six, the house's own day (`pill::diorama`).
 const HOUSE_DAY: (f32, f32) = (360.0, 1080.0);
 /// The glass ball's roll from one end of the pane to the other (seconds).
 const ROLL_S: f64 = 1.5;
@@ -2684,9 +2563,6 @@ enum Phase {
     Advanced { since: f64, clicked: bool },
     /// Then the Settings window's `k`-th section as a picture.
     Window { k: usize },
-    /// Scene `i` shows the prayer countdown; once it rests with its OK
-    /// drawn, press OK (`Scene::PrayerOk`).
-    PressOk { i: usize, since: f64 },
     /// Scene `i` has a song on the closed island; once it rests, drag it
     /// to the right (`Scene::IslandDrag`).
     Drag { i: usize, since: f64 },
@@ -3172,11 +3048,6 @@ impl SelfTest {
                 if !list.contains(&(ai, false)) {
                     list.push((ai, false));
                 }
-                // Prayer times has a section only while its add-on is on: as it is then.
-                let prayer = crate::settings_window::Section::Prayer;
-                if !list.contains(&(prayer, false)) {
-                    list.push((prayer, false));
-                }
                 match list.get(k) {
                     Some(&(section, light)) => {
                         let was = (app.st.oyenza.link.clone(), app.st.oyenza.pro);
@@ -3184,20 +3055,8 @@ impl SelfTest {
                             app.st.oyenza.link = OyenzaLink::Connected { account: "a\u{2022}\u{2022}\u{2022}@example.com".into() };
                             app.st.oyenza.pro = Some(true);
                         }
-                        let prayer_was = (app.st.addons.get(PRAYER_TIMES.id).cloned(), app.st.prayer.places.clone());
-                        if section == prayer {
-                            app.st.addons.insert(PRAYER_TIMES.id, AddonStatus::Ready);
-                            app.st.prayer.places.get_or_insert_with(|| std::sync::Arc::new(PlaceList::parse(SAMPLE_PLACES).expect("sample places")));
-                        }
                         let (w, h, px) = app.selftest_settings_shot(section, light);
                         (app.st.oyenza.link, app.st.oyenza.pro) = was;
-                        if section == prayer {
-                            match prayer_was.0 {
-                                Some(a) => app.st.addons.insert(PRAYER_TIMES.id, a),
-                                None => app.st.addons.remove(PRAYER_TIMES.id),
-                            };
-                            app.st.prayer.places = prayer_was.1;
-                        }
                         let name = format!("settings-window-{}{}", section.key(), if light { "-light" } else { "" });
                         let sized = w > 0 && h > 0 && px.len() == (w as usize) * (h as usize) * 4;
                         // The card is opaque where the sidebar meets the content.
@@ -3294,26 +3153,6 @@ impl SelfTest {
                     }
                 }
             }
-            Phase::PressOk { i, since } => {
-                // The countdown first, as a person sees it, then a real press
-                // on its OK: the island stays closed and the countdown goes.
-                self.apply(app, SCENES[i]);
-                let at = app.selftest_hit_center(wid(crate::activities::PRAYER_OK_ID)).filter(|_| app.selftest_settled());
-                if at.is_some() || now - since > self.settle_limit(app) {
-                    let (opened, said) = match at {
-                        Some(p) => {
-                            crate::pinfo!("selftest: pressing the prayer countdown's OK at ({:.0}, {:.0}) DIP", p.x, p.y);
-                            let opened = app.selftest_press(p);
-                            (opened, format!("pressed at ({:.0}, {:.0}) DIP, the island {}", p.x, p.y, if opened { "opened" } else { "stayed closed" }))
-                        }
-                        None => (false, "no OK on the closed island".to_string()),
-                    };
-                    let away = crate::activities::prayer_countdown(&app.st).is_none();
-                    let ok = at.is_some() && !opened && away;
-                    self.checks.push(check("prayer-ok", ok, format!("{said}; the countdown {}", if away { "put away" } else { "still there" })));
-                    self.phase = Phase::Settle { i, since: now, steps: 0, stable: 0 };
-                }
-            }
             Phase::Drag { i, since } => {
                 // In the middle, closed and still, then a real press on it, a
                 // move sideways and the release: it moves and stays closed.
@@ -3386,7 +3225,6 @@ impl SelfTest {
     fn next_phase(&self, i: usize, now: f64) -> Phase {
         match SCENES.get(i) {
             Some(Scene::TabClick | Scene::GearClick) => Phase::Click { i },
-            Some(Scene::PrayerOk) => Phase::PressOk { i, since: now },
             Some(Scene::IslandDrag) => Phase::Drag { i, since: now },
             Some(_) => Phase::Settle { i, since: now, steps: 0, stable: 0 },
             // Advanced settings opening the Settings window, then its
@@ -3601,9 +3439,7 @@ impl SelfTest {
         if self.theme == Theme::Diorama {
             crate::pill::diorama::settle();
         }
-        // Diorama's scenes on the run's held clock, in its day or night look
-        // (held too: with a Prayer times place the sun is that place's, at
-        // its real hour).
+        // Diorama's scenes on the run's held clock, in its day or night look.
         if let Some((at, night)) = self.diorama_clock {
             clock::hold_local(Some(at));
             crate::pill::hold_night(Some(night));
@@ -3663,7 +3499,7 @@ impl SelfTest {
         }
 
         if scene.media_playing() {
-            let pos = if matches!(scene, Scene::MediaLyric | Scene::AsideLyric | Scene::PrayerOk) { self.lyric_pos } else { TRACK_POS_S };
+            let pos = if matches!(scene, Scene::MediaLyric | Scene::AsideLyric) { self.lyric_pos } else { TRACK_POS_S };
             let timeline = Timeline::new(pos, TRACK_LEN_S, now, true);
             match st.media.as_mut() {
                 Some(m) if m.track_key == self.track_key => m.timeline = timeline,
@@ -3758,13 +3594,12 @@ impl SelfTest {
         st.ui.today_drawn = now;
         // Add-ons: what the page shows (settings stay as they are, so the worker downloads nothing).
         let addon = match scene {
-            Scene::AddonsDownloading => AddonStatus::Downloading { done: 1_300_000, total: PRAYER_TIMES.size() },
+            Scene::AddonsDownloading => AddonStatus::Downloading { done: 1_300_000, total: DOWNLOADER.size() },
             Scene::AddonsOn => AddonStatus::Ready,
             Scene::AddonsOffline => AddonStatus::Waiting,
             Scene::AddonsFailed => AddonStatus::Failed,
             _ => AddonStatus::Off,
         };
-        st.addons.insert(PRAYER_TIMES.id, addon);
         // Script reader: on for the Script page's scenes, off (no tab) elsewhere.
         let script = scene.page() == Some(PageKind::Script);
         st.addons.insert(SCRIPT_READER.id, if script { AddonStatus::Ready } else { AddonStatus::Off });
@@ -3787,10 +3622,10 @@ impl SelfTest {
         // The Downloader: offered in its own scenes, and on there (its tools
         // in place, so the tab shows) except on the Add-ons page, whose row
         // shows it off; signed out (`AddonsPro`) its row says what it is.
-        // Its setting stays as it is, as for Prayer times above.
+        // Its setting stays as it is; the Add-ons scenes show each state of its download.
         st.downloader_offered = scene.downloader();
         let tab = scene.downloader() && scene != Scene::AddonsDownloader;
-        st.addons.insert(DOWNLOADER.id, if tab { AddonStatus::Ready } else { AddonStatus::Off });
+        st.addons.insert(DOWNLOADER.id, if scene.addon_state() { addon } else if tab { AddonStatus::Ready } else { AddonStatus::Off });
         seed_downloads(st, scene);
         seed_notifications(st, scene);
         seed_ielts(st, scene, now);
@@ -3803,7 +3638,6 @@ impl SelfTest {
         }
         // Oyen in the Oyenza tab long since arrived: at rest in every picture.
         st.ui.oyen_tab = Some((crate::oyen::TabMove::Arrive, f64::NEG_INFINITY));
-        seed_prayer(st, scene, until);
         // The Script page: empty, or partway through the sample script.
         st.script = poni_core::script::Reader::default();
         if matches!(scene, Scene::ScriptReading | Scene::ScriptRecorder) {
@@ -4292,13 +4126,6 @@ impl SelfTest {
         }
         if scene.moved() {
             checks.push(on_screen_check(app, scene));
-        }
-        if scene == Scene::PrayerOk {
-            // After OK: the song and its sung line until Ashar, as before the countdown.
-            let (mode, _) = app.selftest_mode();
-            let want = Mode::Activity(crate::activities::Activity::Media);
-            checks.push(check("prayer-ok-song", mode == want, format!("{mode:?}, want {want:?}")));
-            checks.push(lyric_line_check(&app.st));
         }
         if matches!(scene, Scene::AsidePeek | Scene::AsideHud) {
             // Stepped aside, and still what just happened shows over the window.

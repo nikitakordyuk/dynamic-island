@@ -120,23 +120,6 @@ impl Addon {
     }
 }
 
-/// Prayer times: the place list and the adzan (`addons/sholat/` in the repo).
-/// `addon-sholat-3` brought a clearer adzan; versions up to 0.2.24 still
-/// download `addon-sholat-1`, so never delete it.
-pub const PRAYER_TIMES: Addon = Addon {
-    id: "sholat",
-    title: "Prayer times",
-    blurb: "Today's times for your city and a reminder in the island.",
-    mac_blurb: None,
-    tag: "addon-sholat-3",
-    files: &[
-        AddonFile { name: "places.json", size: 79_687, sha256: "4d2e1cd6c277b97273f415cf0460579db143fe92ac88f6e4bddb79cdf8cbf69b", url: None },
-        AddonFile { name: "adzan.m4a", size: 878_695, sha256: "6b8097fa7dfa43bd61ce65894396518ea65dd9d940e56b251ffc4ae5e78c7420", url: None },
-        AddonFile { name: "NOTICE.txt", size: 971, sha256: "166776256a3a8cb67e1ea42cd9b0f5ae17ddeca5bf7f35b72a0cd001a942ac2c", url: None },
-    ],
-    pro: false,
-};
-
 /// Script reader: the Script page, a teleprompter under the webcam. Its
 /// code is in the app (a few dozen KB), so there is nothing to download; off,
 /// the island has no Script tab, no Alt+Shift+S and nothing running for it.
@@ -302,7 +285,7 @@ pub const MEETING_NOTES: Addon = Addon {
 };
 
 /// Every add-on, in the order the Add-ons page lists them.
-pub const ALL: &[&Addon] = &[&PRAYER_TIMES, &SCRIPT_READER, &SYSTEM, &HEALTH, &SCREEN_RECORDER, &AI_USAGE, &MEETING_NOTES, &IELTS, &DOWNLOADER];
+pub const ALL: &[&Addon] = &[&SCRIPT_READER, &SYSTEM, &HEALTH, &SCREEN_RECORDER, &AI_USAGE, &MEETING_NOTES, &IELTS, &DOWNLOADER];
 
 /// Add-ons taken down for now. Their code stays in the app, asleep: one
 /// isn't on the Add-ons page and never counts as switched on
@@ -380,11 +363,25 @@ impl Status {
 mod tests {
     use super::*;
 
+    /// An add-on with files to download, for the tests of what downloads.
+    const SAMPLE: Addon = Addon {
+        id: "sample",
+        title: "Sample",
+        blurb: "A sample add-on.",
+        mac_blurb: None,
+        tag: "addon-sample-1",
+        files: &[
+            AddonFile { name: "data.bin", size: 958_382, sha256: "abababababababababababababababababababababababababababababababab", url: None },
+            AddonFile { name: "NOTICE.txt", size: 971, sha256: "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd", url: None },
+        ],
+        pro: false,
+    };
+
 
     #[test]
     fn script_reader_is_built_in() {
         assert!(!SCRIPT_READER.downloads() && SCRIPT_READER.size() == 0);
-        assert!(PRAYER_TIMES.downloads());
+        assert!(SAMPLE.downloads());
         assert_eq!(Status::Ready.line(&SCRIPT_READER, false), "On");
         assert_eq!(Status::Off.line(&SCRIPT_READER, true), "A teleprompter under your webcam.");
         assert_eq!(Addon::find("script"), Some(&SCRIPT_READER));
@@ -455,38 +452,21 @@ mod tests {
         assert!(s.recorder_on(true) && !s.recorder_on(false));
     }
 
-    #[test]
-    fn prayer_times_files_are_the_ones_in_the_repo() {
-        // The pinned fingerprints must match addons/sholat/, which is what the release holds.
-        let repo: [(&str, &[u8]); 3] = [
-            ("places.json", include_bytes!("../../../addons/sholat/places.json")),
-            ("adzan.m4a", include_bytes!("../../../addons/sholat/adzan.m4a")),
-            ("NOTICE.txt", include_bytes!("../../../addons/sholat/NOTICE.txt")),
-        ];
-        assert_eq!(PRAYER_TIMES.files.len(), repo.len());
-        for (f, (name, bytes)) in PRAYER_TIMES.files.iter().zip(repo) {
-            assert_eq!(f.name, name);
-            assert!(f.matches(bytes), "{name}: size {} sha256 {}", bytes.len(), sha256::hex(&sha256::sha256(bytes)));
-        }
-        let mut broken = repo[2].1.to_vec();
-        broken[0] ^= 1;
-        assert!(!PRAYER_TIMES.files[2].matches(&broken));
-        assert!(!PRAYER_TIMES.files[2].matches(&repo[2].1[1..]));
-    }
 
 
 
     #[test]
     fn files_come_from_the_release() {
-        let a = Addon::find("sholat").unwrap();
-        assert_eq!(a.url(&a.files[1]), "https://github.com/lucacadalora/oyenza-studio/releases/download/addon-sholat-3/adzan.m4a");
+        let a = &SAMPLE;
+        assert_eq!(a.url(&a.files[0]), "https://github.com/lucacadalora/oyenza-studio/releases/download/addon-sample-1/data.bin");
+        assert_eq!(Addon::find("downloader"), Some(&DOWNLOADER));
         assert_eq!(a.size(), 959_353);
         assert!(Addon::find("nope").is_none());
     }
 
     #[test]
     fn lines_say_what_is_happening() {
-        let a = &PRAYER_TIMES;
+        let a = &SAMPLE;
         assert_eq!(Status::Off.line(a, false), a.blurb);
         assert_eq!(Status::Off.line(a, true), a.blurb, "no Mac line of its own: the same");
         assert_eq!(Status::Downloading { done: 500_000, total: a.size() }.line(a, false), "Downloading · 500 KB of 959 KB");
@@ -501,7 +481,7 @@ mod tests {
     fn add_ons_are_listed_in_order_each_with_its_own_id() {
         // The Add-ons page's order: the free ones, then Studio Pro's.
         let ids: Vec<&str> = ALL.iter().map(|a| a.id).collect();
-        assert_eq!(ids, ["sholat", "script", "system", "health", "recorder", "ai", "notes", "ielts", "downloader"]);
+        assert_eq!(ids, ["script", "system", "health", "recorder", "ai", "notes", "ielts", "downloader"]);
         for (i, a) in ALL.iter().enumerate() {
             // The key in settings.json and the folder's name.
             assert!(!a.id.is_empty() && a.id.bytes().all(|b| b.is_ascii_lowercase()), "{}", a.id);

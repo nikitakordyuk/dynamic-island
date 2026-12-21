@@ -16,7 +16,6 @@ use poni_core::oyenza::{Activity, Bill, DayPick, Saved, Seen};
 use poni_core::phonedrop::QrMatrix;
 use poni_core::pomodoro::Pomodoro;
 use poni_core::recorder::Phase as RecPhase;
-use poni_core::prayer::{Place, PlaceList, PrayerMoment, Site, World};
 use poni_core::romanize::Ruby;
 use poni_core::settings::Settings;
 use poni_core::store::Store;
@@ -144,8 +143,6 @@ pub enum InlineAction {
     /// Put the notice's hidden words in place: an Oyenza sum (and sender),
     /// or a message and who it's from (Notifications).
     ShowAmount,
-    /// Stop the adzan (Prayer times).
-    StopAdzan,
     /// Put the notice away now (a new version's: the menu and Settings
     /// keep offering it).
     Hide,
@@ -459,76 +456,6 @@ pub struct OyenzaState {
 }
 
 
-/// Where finding the PC's place stands.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub enum Locate {
-    /// Not asked (following the location is off, or not yet).
-    #[default]
-    Idle,
-    Asking,
-    /// Picked the nearest place, this far from the PC (km).
-    Found { km: f64 },
-    /// The nearest place in either list is too far away to use (km).
-    Far { km: f64 },
-    /// Away from Kemenag's places, and the cities around couldn't be looked
-    /// up (offline): the place stays as it was.
-    Offline,
-    /// Windows' location is off, or not allowed for Oyenza Studio.
-    Denied,
-    /// Windows couldn't tell where the PC is.
-    Unknown,
-}
-
-/// One of Prayer times' online city files, while it's wanted.
-#[derive(Clone, Debug)]
-pub enum CityFile {
-    Asking,
-    Here(std::sync::Arc<World>),
-    /// Offline, or the website didn't answer.
-    Failed,
-}
-
-/// The Prayer times add-on's live state.
-#[derive(Clone, Debug, Default)]
-pub struct PrayerState {
-    /// The add-on's place list, read once its files are in place.
-    pub places: Option<std::sync::Arc<PlaceList>>,
-    /// The online city files asked for (`poni_core::prayer::world`): the
-    /// picker's, dropped when it closes, and a location's squares, dropped
-    /// once its place is found.
-    pub cities: HashMap<String, CityFile>,
-    /// A location waiting for its squares: the point (never saved) and the
-    /// files it needs.
-    pub fix: Option<(f64, f64, Vec<String>)>,
-    /// The last location that went online and the place it found: the next
-    /// one within a kilometre takes it again without asking.
-    pub last_fix: Option<(f64, f64, Option<(Place, f64)>)>,
-    /// The picker's last search: what was typed, and what it found.
-    pub found: Option<(String, Vec<Place>)>,
-    /// The place the times are for: the chosen one, or the time zone's
-    /// suggestion while none is chosen.
-    pub place: Option<Place>,
-    /// `place` is the time zone's suggestion.
-    pub suggested: bool,
-    pub locate: Locate,
-    /// When the PC's location was last asked (UTC seconds).
-    pub located_at: Option<i64>,
-    /// The place picker shows (Change), and what's typed in it.
-    pub picking: bool,
-    pub query: String,
-    /// Prayer times up to this moment (UTC seconds) have had their moment.
-    pub handled_until: Option<i64>,
-    /// The adzan is playing.
-    pub adzan: bool,
-    /// OK on the countdown put it away until this prayer's time (UTC
-    /// seconds): the closed island shows what it would otherwise (the song
-    /// and its sung line) until then. Kept in memory only.
-    pub countdown_ok: Option<i64>,
-    /// Self-test only: moves the prayer clock by this many seconds.
-    pub clock_shift: i64,
-}
-
-
 /// What Oyenza Studio Recorder last said about its recording
 /// (`poni_core::recorder::Message::State`).
 #[derive(Clone, Debug, Default)]
@@ -722,8 +649,6 @@ pub struct AppState {
     pub oyenza: OyenzaState,
     /// Where each add-on stands, by id (every one in `poni_core::addons::ALL`).
     pub addons: BTreeMap<&'static str, AddonStatus>,
-    /// The Prayer times add-on, while it is on (its choices: `settings.prayer`).
-    pub prayer: PrayerState,
     /// The Script page's reading (its script and pace are in `store.script`).
     pub script: poni_core::script::Reader,
     /// A message under the script until a time (mono seconds).
@@ -822,7 +747,6 @@ impl AppState {
             pair_server: None,
             oyenza: OyenzaState::default(),
             addons: BTreeMap::new(),
-            prayer: PrayerState::default(),
             script: poni_core::script::Reader::default(),
             script_note: None,
             script_hidden: None,
@@ -1004,32 +928,9 @@ impl AppState {
         self.addon(poni_core::addons::MEETING_NOTES.id) == AddonStatus::Ready
     }
 
-    /// Prayer times is on and its places are read: the tab and reminders run.
-    pub fn prayer_on(&self) -> bool {
-        self.addon(poni_core::addons::PRAYER_TIMES.id) == AddonStatus::Ready && self.prayer.places.is_some()
-    }
 
-    /// The place the times are for, as the engine needs it, with the
-    /// person's choice of Kemenag's or Muhammadiyah's times.
-    pub fn prayer_site(&self) -> Option<Site> {
-        self.prayer.place.as_ref().and_then(|p| p.site_for(self.settings.prayer.follow))
-    }
 
-    /// The prayer clock, UTC seconds (the self-test moves it).
-    pub fn prayer_now(&self) -> i64 {
-        self.unix + self.prayer.clock_shift
-    }
 
-    /// OK on the countdown before a prayer: it goes away until that prayer's
-    /// time (`activities::prayer_countdown`). The adzan still comes then,
-    /// since what rings follows the prayer clock, not the countdown. Returns
-    /// the prayer put away (none when no countdown runs).
-    pub fn prayer_countdown_ok(&mut self) -> Option<PrayerMoment> {
-        let site = self.prayer_site()?;
-        let (m, _) = poni_core::prayer::countdown(&site, self.prayer_now(), self.settings.prayer.remind_before_min)?;
-        self.prayer.countdown_ok = Some(m.at);
-        Some(m)
-    }
 
     /// New steps from the phone (`None`: none to show), kept in memory only,
     /// never in data.json. Returns today's steps when they just passed the

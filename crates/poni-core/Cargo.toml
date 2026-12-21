@@ -27,6 +27,3 @@ str0m = { version = "0.24.1", default-features = false, features = ["wincrypto"]
 [target.'cfg(not(windows))'.dependencies]
 str0m = { version = "0.24.1", default-features = false, features = ["rust-crypto"] }
 
-[dev-dependencies]
-# Unpacks the prayer tests' fixtures (zstd decoder in pure Rust, MIT).
-ruzstd = "0.9"

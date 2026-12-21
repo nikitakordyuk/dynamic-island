@@ -1,6 +1,5 @@
 //! Oyen's voice on the IELTS page: plays the server's clips (mp3, or WAV)
-//! one at a time with WinRT's `MediaPlayer`, built like the adzan's
-//! (`services/adzan.rs`): its automatic media controls are off, so Oyen never
+//! one at a time with WinRT's `MediaPlayer`, built so that its automatic media controls are off, so Oyen never
 //! shows up as a playing song (in Windows' volume flyout or on the Music page).
 //!
 //! `AppEvent::VoiceEnded` comes when a clip finishes or fails, from a
@@ -34,7 +33,7 @@ impl VoicePlayer {
         self.stop();
         // A file URI needs the whole path (the self-test's home is relative).
         let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-        let uri = Uri::CreateUri(&HSTRING::from(super::adzan::file_uri(&path))).map_err(|e| format!("bad path ({e})"))?;
+        let uri = Uri::CreateUri(&HSTRING::from(file_uri(&path))).map_err(|e| format!("bad path ({e})"))?;
         let player = MediaPlayer::new().map_err(|e| format!("no media player ({e})"))?;
         // No media session: Oyen isn't a song.
         if let Ok(cm) = player.CommandManager() {
@@ -81,4 +80,16 @@ impl VoicePlayer {
     pub fn failed(&self) -> bool {
         self.player.is_some() && self.failed.load(Ordering::SeqCst)
     }
+}
+
+/// `C:\Users\A B\x.mp3` -> `file:///C:/Users/A%20B/x.mp3`.
+fn file_uri(path: &Path) -> String {
+    let text = path.to_string_lossy();
+    let parts: Vec<String> = text
+        .split(['\\', '/'])
+        .filter(|s| !s.is_empty())
+        .enumerate()
+        .map(|(i, s)| if i == 0 && s.ends_with(':') { s.to_string() } else { poni_core::urlenc::encode(s) })
+        .collect();
+    format!("file:///{}", parts.join("/"))
 }

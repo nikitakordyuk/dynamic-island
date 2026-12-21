@@ -2,7 +2,6 @@
 //! [`EventSink`]; a failing service is logged and skipped, never fatal.
 
 pub mod addons;
-pub mod adzan;
 pub mod applemusic;
 pub mod applemusic_ui;
 pub mod audio;
@@ -11,14 +10,12 @@ pub mod bluetooth;
 pub mod clipboard;
 pub mod frames;
 pub mod fullscreen;
-pub mod cities;
 pub mod downloader;
 #[cfg(test)]
 mod downloader_live;
 pub mod http;
 pub mod ielts;
 pub mod imaging;
-pub mod location;
 pub mod lyrics;
 pub mod media;
 pub mod mic;
