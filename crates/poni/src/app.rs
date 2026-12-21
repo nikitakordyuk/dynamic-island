@@ -54,7 +54,6 @@ const TIMER_HOVER: usize = 1;
 const TIMER_COLLAPSE: usize = 2;
 const TIMER_WAKE: usize = 3;
 const TIMER_SAVE: usize = 4;
-const TIMER_STATS: usize = 5;
 const TIMER_MINUTE: usize = 6;
 pub const TIMER_SELFTEST: usize = 7;
 const TIMER_TRAY: usize = 8;
@@ -422,7 +421,6 @@ pub struct App {
     /// Window classes already logged for covering the island (once each).
     covered_by: HashSet<String>,
     shown: bool,
-    stats_on: bool,
     /// The System page's sampler thread: from the start while its history is
     /// kept (`Settings::system_history_on`: System on, its history kept),
     /// else from the first time the page opens or a game's readout needs it.
@@ -433,8 +431,6 @@ pub struct App {
     sysmon_rest: poni_core::sysmon::Rest,
     /// The Oyenza page is on screen: its day list stays live (`services::oyenza`).
     oyenza_watch: bool,
-    /// The Today page is on screen: the worker asks for the day (`services::oyenza`).
-    today_watch: bool,
     /// What the AI tab's worker was last told (`set_usage_watch`).
     usage_watch: services::usage::Watch,
     /// Show over games: the game's frames, counted while the readout shows.
@@ -662,12 +658,10 @@ impl App {
             raises_left: 0,
             covered_by: HashSet::new(),
             shown: false,
-            stats_on: false,
             sysmon: None,
             sysmon_on: false,
             sysmon_rest: poni_core::sysmon::Rest::default(),
             oyenza_watch: false,
-            today_watch: false,
             usage_watch: services::usage::Watch::default(),
             frames: None,
             game_pid: None,
@@ -1759,9 +1753,6 @@ impl App {
                 }
                 self.save_now();
             }
-            TIMER_STATS => {
-                self.st.stats = services::sysstats::sample();
-            }
             TIMER_MINUTE => {
                 self.schedule_minute_timer();
                 self.close_idle_phone();
@@ -1904,7 +1895,6 @@ impl App {
             on_ac: p.on_ac || !p.has_battery,
             saver: p.saver,
             watching: self.oyenza_watch,
-            today: self.today_watch,
         }
     }
 
@@ -1916,13 +1906,6 @@ impl App {
         }
     }
 
-    /// The Today page came on screen or went: the worker asks for the day only meanwhile.
-    fn set_today_watch(&mut self, on: bool) {
-        if on != self.today_watch {
-            self.today_watch = on;
-            self.tell_oyenza_activity();
-        }
-    }
 
 
     fn tell_oyenza_activity(&self) {
@@ -1961,21 +1944,14 @@ impl App {
                 self.st.notify(Icon::Check, palette::GREEN, "Connected to Oyenza", format!("as {account}"), 6.0, Some(NoticeAction::OpenPage(PageKind::Oyenza)));
                 self.st.oyenza.link = OyenzaLink::Connected { account };
                 self.ask_pro();
-                // Signed in from the Today page: back to it, where the day comes in.
-                if std::mem::take(&mut self.st.oyenza.from_today) {
-                    self.st.page = PageKind::Today;
-                    self.expand();
-                }
             }
             OyenzaEvent::ConnectFailed(code) => {
-                self.st.oyenza.from_today = false;
                 self.end_sign_in();
                 self.st.oyenza.link = OyenzaLink::Off;
                 let (title, subtitle) = oyenza::connect_failure_text(&code);
                 self.st.notify(Icon::Unlink, palette::ORANGE, title, subtitle, 6.0, None);
             }
             OyenzaEvent::ConnectCancelled => {
-                self.st.oyenza.from_today = false;
                 self.end_sign_in();
                 self.st.oyenza.link = OyenzaLink::Off;
             }
@@ -2006,17 +1982,6 @@ impl App {
                 self.st.oyenza.updated_unix = Some(self.st.unix);
                 self.remind_bills(&day);
             }
-            OyenzaEvent::Day(day) => {
-                let o = &mut self.st.oyenza;
-                o.agenda = Some(day);
-                o.agenda_unix = Some(self.st.unix);
-                o.agenda_state = crate::state::AgendaState::Ready;
-            }
-            OyenzaEvent::DayUnavailable => {
-                self.st.oyenza.agenda = None;
-                self.st.oyenza.agenda_state = crate::state::AgendaState::Unavailable;
-            }
-            OyenzaEvent::DayFailed => self.st.oyenza.agenda_state = crate::state::AgendaState::Failed,
             OyenzaEvent::Pro { pro, until } => self.st.set_pro(pro, until),
             OyenzaEvent::NoteSaved(saved) => {
                 let o = &mut self.st.oyenza;
@@ -2507,7 +2472,6 @@ impl App {
                     self.st.shelf_thumbs.insert(path, image);
                 }
             }
-            AppEvent::Stats(s) => self.st.stats = s,
             AppEvent::System(m) => {
                 // A reading still on its way when the page closed is dropped.
                 if self.sysmon_on || self.st.game.active {
@@ -2642,7 +2606,6 @@ impl App {
             if self.text_focus {
                 self.blur_text();
             }
-            self.set_stats(false);
             self.set_sysmon(false);
             // Oyen arrives in his tab again at the next opening.
             self.st.ui.oyen_tab = None;
@@ -2718,20 +2681,6 @@ impl App {
         }
     }
 
-    fn set_stats(&mut self, on: bool) {
-        if on == self.stats_on {
-            return;
-        }
-        self.stats_on = on;
-        unsafe {
-            if on {
-                self.st.stats = services::sysstats::sample();
-                SetTimer(self.hwnd, TIMER_STATS, 1000, None);
-            } else {
-                let _ = KillTimer(self.hwnd, TIMER_STATS);
-            }
-        }
-    }
 
     /// The System page opened or closed. Open, its readings arrive each
     /// second; with the history kept the minute behind them arrives at once,
@@ -3481,11 +3430,8 @@ impl App {
             dt = dt.min(period);
         }
         let dt = dt.clamp(0.0, 0.05) as f32;
-        // Today's tiles need the readings only while they show (signed out it has the sign-in card, signed in the day).
-        self.set_stats(self.mode == Mode::Expanded(PageKind::Today) && pages::today::shows_tiles(&self.st));
         self.set_sysmon(self.mode == Mode::Expanded(PageKind::System));
         self.set_oyenza_watch(self.mode == Mode::Expanded(PageKind::Oyenza));
-        self.set_today_watch(self.mode == Mode::Expanded(PageKind::Today));
         self.set_usage_watch();
         // The Pill theme floats the island below the top edge.
         self.island.set_floating(pill::on(self.st.settings.theme).then_some(pill::TOP_GAP));
@@ -3963,7 +3909,6 @@ impl App {
             } else {
                 crate::autostart::report(self.sink.clone(), None);
             }
-            self.set_stats(p == PageKind::Today && self.expanded);
             self.set_sysmon(p == PageKind::System && self.expanded);
             if self.text_focus {
                 self.blur_text();
@@ -4010,7 +3955,6 @@ impl App {
                     }
                 }
                 Command::FocusText => self.focus_text(),
-                Command::BlurText => self.blur_text(),
                 Command::RecordScreen => services::recorder::record_screen(self.hwnd),
                 Command::Record => {
                     let rec = self.st.settings.record;
@@ -4044,10 +3988,6 @@ impl App {
                     SetTimer(self.hwnd, TIMER_SAVE, 800, None);
                 },
                 Command::SetPage(p) => self.set_page(p),
-                Command::OpenSystem(m) => {
-                    self.st.ui.system_module = m;
-                    self.set_page(PageKind::System);
-                }
                 Command::CheckFps => self.check_fps(),
                 Command::AllowFps => {
                     // The island takes the focus for Windows' prompt (a
@@ -4077,7 +4017,6 @@ impl App {
                     self.st.await_pro();
                     self.oyenza(OyenzaCmd::AccountOpened);
                 }
-                Command::WantStats(b) => self.set_stats(b),
                 Command::SetAutostart(on) => {
                     self.st.ui.autostart = Some(on);
                     crate::autostart::report(self.sink.clone(), Some(on));

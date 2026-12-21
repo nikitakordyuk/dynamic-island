@@ -23,7 +23,6 @@ pub mod settings;
 pub mod shelf;
 pub mod system;
 pub mod tasks;
-pub mod today;
 pub mod usage;
 
 use crate::commands::Command;
@@ -52,7 +51,6 @@ pub fn header_rect(body: Rect) -> Rect {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PageKind {
     Media,
-    Today,
     Shelf,
     Tasks,
     Focus,
@@ -84,9 +82,8 @@ pub enum PageKind {
 impl PageKind {
     /// The tab row's order: the island's own pages, Oyenza, then the
     /// add-ons' pages and the "+".
-    pub const ALL: [PageKind; 14] = [
+    pub const ALL: [PageKind; 13] = [
         PageKind::Media,
-        PageKind::Today,
         PageKind::Shelf,
         PageKind::Tasks,
         PageKind::Focus,
@@ -108,7 +105,6 @@ impl PageKind {
             PageKind::Ai => "ai",
             PageKind::Shelf => "shelf",
             PageKind::Tasks => "tasks",
-            PageKind::Today => "today",
             PageKind::System => "system",
             PageKind::Script => "script",
             PageKind::Record => "record",
@@ -132,7 +128,6 @@ impl PageKind {
             PageKind::Ai => "AI",
             PageKind::Shelf => "Shelf",
             PageKind::Tasks => "Tasks",
-            PageKind::Today => "Today",
             PageKind::System => "System",
             PageKind::Script => "Script",
             PageKind::Record => "Record",
@@ -151,7 +146,6 @@ impl PageKind {
             PageKind::Ai => Icon::Ai,
             PageKind::Shelf => Icon::Tray,
             PageKind::Tasks => Icon::ListChecks,
-            PageKind::Today => Icon::Calendar,
             PageKind::System => Icon::Gauge,
             PageKind::Script => Icon::Script,
             PageKind::Record => Icon::Recorder,
@@ -182,7 +176,7 @@ impl PageKind {
     /// Notifications, which goes off with its tab (it's offered only where
     /// the copy can read notifications). Oyenza stays; the add-ons' pages come
     /// and go with their switches, AI's with Studio Pro.
-    pub const HIDEABLE: [PageKind; 6] = [PageKind::Media, PageKind::Today, PageKind::Shelf, PageKind::Tasks, PageKind::Focus, PageKind::Notifications];
+    pub const HIDEABLE: [PageKind; 5] = [PageKind::Media, PageKind::Shelf, PageKind::Tasks, PageKind::Focus, PageKind::Notifications];
 
     pub fn hideable(self) -> bool {
         Self::HIDEABLE.contains(&self)
@@ -191,7 +185,7 @@ impl PageKind {
 
 /// The tabs in the header: every page but Settings, AI only with Studio Pro,
 /// and System, Script and Record only while their add-ons are on.
-/// Music, Today, Shelf, Tasks and Focus unless Settings took them off the
+/// Music, Shelf, Tasks and Focus unless Settings took them off the
 /// row; one of those still shows while its page is open (a file dropped on
 /// the island opens the Shelf). Notifications wherever the copy can read
 /// them, unless Settings switched it off. AI and Oyenza are always there
@@ -251,7 +245,6 @@ pub fn content_height(p: PageKind, st: &AppState) -> f32 {
         PageKind::Ai => usage::height(st),
         PageKind::Shelf => shelf::height(st),
         PageKind::Tasks => tasks::height(st),
-        PageKind::Today => today::height(st),
         PageKind::System => system::height(st),
         PageKind::Script => script::height(st),
         PageKind::Record => record::height(st),
@@ -275,7 +268,6 @@ pub fn next_wake(page: PageKind, st: &AppState) -> Option<f64> {
         PageKind::Settings => settings::next_wake(st),
         PageKind::Script => script::next_wake(st),
         PageKind::Record => record::next_wake(st),
-        PageKind::Today => today::next_wake(st),
         PageKind::Downloads => downloads::next_wake(st),
         _ => None,
     };
@@ -384,7 +376,6 @@ pub(crate) fn draw_page(ui: &mut Ui, st: &mut AppState, area: Rect, page: PageKi
         PageKind::Ai => usage::draw(ui, st, area),
         PageKind::Shelf => shelf::draw(ui, st, area),
         PageKind::Tasks => tasks::draw(ui, st, area),
-        PageKind::Today => today::draw(ui, st, area),
         PageKind::System => system::draw(ui, st, area),
         PageKind::Script => script::draw(ui, st, area),
         PageKind::Record => record::draw(ui, st, area),
@@ -535,8 +526,7 @@ pub(crate) fn draw_header(ui: &mut Ui, st: &mut AppState, r: Rect, page: PageKin
     }
 
     // Right side: the clock ends on the content column's right edge (where
-    // every page's trailing control ends). Today already shows the date
-    // large, so the header leaves it out there.
+    // every page's trailing control ends), the date before it.
     let right = r.right() - 6.0;
     let time = fmt_clock(&st.local, st.settings.use_24h);
     let time_st = TextStyle::body().weight(Weight::Semibold).tabular().right();
@@ -544,16 +534,14 @@ pub(crate) fn draw_header(ui: &mut Ui, st: &mut AppState, r: Rect, page: PageKin
     ui.c.text(&time, Rect::new(right - tw - 4.0, r.y, tw + 4.0, r.h), &time_st);
     let mut left = right - tw;
 
-    let shows_date = |p: PageKind| if p == PageKind::Today { 0.0 } else { 1.0 };
-    let date_k = lerp(shows_date(from), shows_date(page), e);
     let date = fmt_date_short(&st.local);
     let date_st = TextStyle::footnote().color(palette::TEXT_DIM).right();
     let dw = ui.c.measure(&date, &date_st, 200.0).0;
     let date_left = left - DATE_GAP - dw;
-    if date_k > 0.0 && date_left > tabs_end + 40.0 {
+    if date_left > tabs_end + 40.0 {
         let date_r = Rect::new(date_left - 2.0, r.y, dw + 2.0, r.h);
-        ui.c.with_alpha(date_k, |c| c.text(&date, date_r, &date_st));
-        left = lerp(left, date_left, date_k);
+        ui.c.text(&date, date_r, &date_st);
+        left = date_left;
     }
 
     let gear_r = Rect::new(snap(left - PIN_GAP - GEAR, scale), cy - GEAR / 2.0, GEAR, GEAR);
@@ -698,20 +686,19 @@ mod tests {
 
     #[test]
     fn the_row_is_the_island_s_own_pages_then_oyenza_then_the_plus() {
-        // Music, then Today beside it; Focus where Today was; AI after it,
-        // with Studio Pro; Oyenza last, signed in or not.
+        // Music first; AI after Focus, with Studio Pro; Oyenza last, signed in or not.
         use PageKind::*;
         let mut st = state();
-        assert_eq!(tabs(&st), [Media, Today, Shelf, Tasks, Focus, Oyenza, Addons]);
+        assert_eq!(tabs(&st), [Media, Shelf, Tasks, Focus, Oyenza, Addons]);
         st.oyenza.link = OyenzaLink::Connected { account: "a•••@example.com".into() };
-        assert_eq!(tabs(&st), [Media, Today, Shelf, Tasks, Focus, Oyenza, Addons]);
+        assert_eq!(tabs(&st), [Media, Shelf, Tasks, Focus, Oyenza, Addons]);
         st.oyenza.pro = Some(true);
-        assert_eq!(tabs(&st), [Media, Today, Shelf, Tasks, Focus, Ai, Oyenza, Addons]);
+        assert_eq!(tabs(&st), [Media, Shelf, Tasks, Focus, Ai, Oyenza, Addons]);
         // The add-ons' pages come after Oyenza, before the "+".
         for id in ["system", "script"] {
             st.addons.insert(id, poni_core::addons::Status::Ready);
         }
-        assert_eq!(&tabs(&st)[6..], [Oyenza, System, Script, Addons]);
+        assert_eq!(&tabs(&st)[5..], [Oyenza, System, Script, Addons]);
         // Clipboard left the app: an island last open there opens on Music.
         assert_eq!(PageKind::from_key("clipboard"), Media);
     }
@@ -720,18 +707,18 @@ mod tests {
     fn hidden_tabs_leave_the_row_but_not_while_their_page_is_open() {
         use PageKind::*;
         let mut st = state();
-        st.settings.hidden_tabs = vec!["today".into(), "tasks".into(), "oyenza".into(), "addons".into()];
+        st.settings.hidden_tabs = vec!["media".into(), "tasks".into(), "oyenza".into(), "addons".into()];
         st.page = Focus;
         // Oyenza and the "+" can't be hidden.
-        assert_eq!(tabs(&st), [Media, Shelf, Focus, Oyenza, Addons]);
-        assert_eq!(first_tab(&st), Media);
-        // Opened from elsewhere (a meeting's notice opens Today): its tab
+        assert_eq!(tabs(&st), [Shelf, Focus, Oyenza, Addons]);
+        assert_eq!(first_tab(&st), Shelf);
+        // Opened from elsewhere (a song's notice opens Music): its tab
         // shows while it's open, and stepping on leaves it behind.
-        st.page = Today;
-        assert_eq!(tabs(&st), [Media, Today, Shelf, Focus, Oyenza, Addons]);
-        st.page = step_tab(Today, &st, true);
+        st.page = Media;
+        assert_eq!(tabs(&st), [Media, Shelf, Focus, Oyenza, Addons]);
+        st.page = step_tab(Media, &st, true);
         assert_eq!(st.page, Shelf);
-        assert!(!tabs(&st).contains(&Today));
+        assert!(!tabs(&st).contains(&Media));
         // Every one of them hidden: the island opens on Oyenza.
         st.settings.hidden_tabs = PageKind::HIDEABLE.iter().map(|p| p.key().to_string()).collect();
         st.page = Oyenza;
@@ -739,9 +726,9 @@ mod tests {
         assert_eq!(first_tab(&st), Oyenza);
         // A start on a hidden page opens on the first tab instead.
         let mut settings = poni_core::settings::Settings::default();
-        settings.start_page = "today".into();
+        settings.start_page = "tasks".into();
         settings.remember_page = false;
-        settings.hidden_tabs = vec!["media".into(), "today".into()];
+        settings.hidden_tabs = vec!["media".into(), "tasks".into()];
         assert_eq!(AppState::new(settings, Store::default()).page, Shelf);
     }
 
@@ -833,7 +820,7 @@ mod tests {
         // The download can't read other apps' notifications: no tab, nothing listens.
         let mut st = state();
         assert!(!st.notifications_on() && !tabs(&st).contains(&PageKind::Notifications));
-        assert_eq!(hideable_tabs(&st), &PageKind::HIDEABLE[..5], "Settings doesn't offer it");
+        assert_eq!(hideable_tabs(&st), &PageKind::HIDEABLE[..4], "Settings doesn't offer it");
         // The Store copy: on for everyone, without an add-on to switch on.
         st.notify_can = true;
         assert!(st.notifications_on() && tabs(&st).contains(&PageKind::Notifications));
@@ -871,23 +858,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn today_keeps_its_tiles_only_for_a_server_without_the_day() {
-        use crate::state::AgendaState;
-        let mut st = state();
-        // Signed out: the sign-in card, so no stats are read for tiles.
-        assert!(!today::shows_tiles(&st));
-        st.oyenza.link = OyenzaLink::Connected { account: "a•••@example.com".into() };
-        assert!(!today::shows_tiles(&st), "getting the day");
-        st.oyenza.agenda_state = AgendaState::Unavailable;
-        assert!(today::shows_tiles(&st));
-        // The day for today, Calendar switched on: the day, and a look at the next minute.
-        let today = st.day_key();
-        st.oyenza.agenda = Some(poni_core::agenda::sample(&today, 600));
-        st.oyenza.agenda_state = AgendaState::Ready;
-        assert!(!today::shows_tiles(&st));
-        assert!(today::next_wake(&st).is_some_and(|t| t > st.now && t <= st.now + 60.0));
-    }
 
 
 

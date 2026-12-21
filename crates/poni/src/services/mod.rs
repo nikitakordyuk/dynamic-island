@@ -28,7 +28,6 @@ pub mod secret;
 pub mod sound;
 pub mod notifications;
 pub mod sysmon;
-pub mod sysstats;
 pub mod usage;
 
 use crate::commands::{MediaCmd, OyenzaCmd, UsageCmd};

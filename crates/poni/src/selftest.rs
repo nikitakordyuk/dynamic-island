@@ -55,8 +55,8 @@ use crate::pages::{self, PageKind};
 use crate::paths;
 use crate::png;
 use crate::state::{
-    AgendaState, AppState, FpsAccess, GameState, Hud, HudKind, InlineAction, LyricsState, LyricsStatus, MediaSession, Notice, NoticeAction, OyenzaLink,
-    OyenzaState, PhoneAsk, PairedPhone, PhoneDrop, PhoneTransfer, PhoneView, PowerState, SysStats, VolumeState,
+    AppState, FpsAccess, GameState, Hud, HudKind, InlineAction, LyricsState, LyricsStatus, MediaSession, Notice, NoticeAction, OyenzaLink,
+    OyenzaState, PhoneAsk, PairedPhone, PhoneDrop, PhoneTransfer, PhoneView, PowerState, VolumeState,
 };
 use crate::ui::wid;
 use poni_core::addons::{Status as AddonStatus, DOWNLOADER, SCRIPT_READER, SYSTEM};
@@ -578,17 +578,6 @@ fn system_readings(p: crate::services::sysmon::Probe) -> (bool, String) {
     (ok, detail)
 }
 
-fn fake_stats() -> SysStats {
-    SysStats {
-        valid: true,
-        cpu: 0.23,
-        mem_used: GIB * 96 / 10,
-        mem_total: GIB * 16,
-        disk_free: GIB * 212,
-        disk_total: GIB * 476,
-        uptime_s: 3 * 86_400 + 4 * 3600 + 12 * 60,
-    }
-}
 
 /// Oyenza, signed in as an example account (all made up): a week of
 /// transactions with today's newest just landed (it glows), and bills due
@@ -688,7 +677,7 @@ fn fake_oyenza(st: &AppState, scene: Scene, now: f64) -> OyenzaState {
         },
         bills: vec![
             // Today's page lists a bill due today; the Oyenza tab's scenes keep it tomorrow.
-            bill("subscription", "Spotify", day(if scene == Scene::TodayDay { 0 } else { 1 }), Some("Rp 54.990")),
+            bill("subscription", "Spotify", day(1), Some("Rp 54.990")),
             bill("card", "Kartu Kredit BCA", day(1), None),
             bill("subscription", "Netflix", day(5), Some("Rp 54.000")),
             bill("subscription", "Google One", day(8), Some("Rp 26.900")),
@@ -700,36 +689,10 @@ fn fake_oyenza(st: &AppState, scene: Scene, now: f64) -> OyenzaState {
             let kopi = Saved { id: "s1".into(), title: "Kopi".into(), amount: 25_000.0, text: "Rp 25.000".into(), category: Some("Makan & Minum".into()), wallet: "GoPay".into() };
             (vec![kopi], now + 9.5)
         }),
-        agenda: fake_agenda(st, scene),
-        agenda_unix: Some(st.unix - 120),
-        agenda_state: match scene {
-            Scene::TodayTiles => AgendaState::Unavailable,
-            Scene::TodayDay | Scene::TodayNoApps | Scene::TodayOff | Scene::TodayPicked => AgendaState::Ready,
-            _ => AgendaState::Waiting,
-        },
         ..OyenzaState::default()
     }
 }
 
-/// The Today page's days for its scenes, around the clock it runs at
-/// (`agenda::sample`); none switched on for `TodayNoApps`, Google Calendar
-/// off (so no events came) for `TodayOff`.
-fn fake_agenda(st: &AppState, scene: Scene) -> Option<poni_core::agenda::Answer> {
-    use poni_core::agenda::{sample, Answer, Source};
-    let today = st.day_key();
-    let now_min = st.local.hour as i32 * 60 + st.local.minute as i32;
-    match scene {
-        Scene::TodayDay | Scene::TodayPicked => Some(sample(&today, now_min)),
-        Scene::TodayOff => {
-            let mut a = sample(&today, now_min);
-            a.apps.googlecalendar = Source::Off;
-            a.events.clear();
-            Some(a)
-        }
-        Scene::TodayNoApps => Some(Answer::none(&today)),
-        _ => None,
-    }
-}
 
 /// The WhatsApp message in the Notifications scenes (made up: the self-test
 /// reads no notifications).
@@ -859,7 +822,7 @@ enum Scene {
     ShelfPhoneAsk,
     /// Files coming in from the iPhone.
     ShelfPhoneReceive,
-    /// Click the first header tab on the Today page; expect the Music page.
+    /// Click the first header tab on the Focus page; expect the Music page.
     TabClick,
     /// Oyenza: money arrived, its sum hidden behind Show.
     OyenzaMoney,
@@ -950,18 +913,6 @@ enum Scene {
     AsideHud,
     /// Settings with Step aside off (no row for it since 0.2.6).
     SettingsAsideStay,
-    /// Today signed in, Google Calendar and Gmail switched on: the meeting on
-    /// now with Join, then the rest of the day (an event, a flight, bills due).
-    TodayDay,
-    /// Today signed in with no app switched on for it in oyenza.app.
-    TodayNoApps,
-    /// Today signed in to a server without the day: the stat tiles, as before.
-    TodayTiles,
-    /// Today with Google Calendar switched off for Studio (Gmail on): its
-    /// logo dimmed, Turn on, and Gmail's flights and the bills.
-    TodayOff,
-    /// Today with a date ten days on clicked in the grid: the list starts there.
-    TodayPicked,
     /// A recording with Oyenza Studio Recorder: the Record page while it
     /// records (`Page(Record)` shows its choices), then the closed island's
     /// recording pill, recording and paused.
@@ -995,7 +946,7 @@ enum Scene {
     AiNotice,
     /// ...and Codex out of it, Oyenza Inference connected: its nudge.
     AiNoticeOut,
-    /// Settings with Today and Tasks taken off the tab row: their chips
+    /// Settings with Focus and Tasks taken off the tab row: their chips
     /// struck through, the header's row without them.
     SettingsTabs,
     /// Settings in the Store copy: Notifications' chip beside the island's
@@ -1117,7 +1068,7 @@ const SCENES: &[Scene] = &[
     Scene::Page(PageKind::Tasks),
     // In the Clipboard page's place (it left the app), so the numbers stay.
     Scene::OyenzaSignedOut,
-    Scene::Page(PageKind::Today),
+    Scene::Page(PageKind::Focus),
     Scene::TabClick,
     Scene::OyenzaMoney,
     Scene::OyenzaMoneyShown,
@@ -1177,13 +1128,6 @@ const SCENES: &[Scene] = &[
     Scene::SettingsAsideStay,
     // New versions: the island's notice, "Updated to", Settings offering
     // one, and the Update sheet before and after the Setup is in.
-    // The Today page signed in: the day, no app switched on, and a server
-    // without the day (signed out, `Page(Today)` above shows the sign-in card).
-    Scene::TodayDay,
-    Scene::TodayNoApps,
-    Scene::TodayTiles,
-    Scene::TodayOff,
-    Scene::TodayPicked,
     // Oyenza Studio Recorder installed: the Record page's choices and the
     // recording, the closed island while it records and while paused, and
     // the Add-ons page with Screen recorder's row.
@@ -1309,11 +1253,6 @@ impl Scene {
             Scene::AsidePeek => "aside-new-song".into(),
             Scene::AsideHud => "aside-volume-hud".into(),
             Scene::SettingsAsideStay => "page-settings-maximized-stay".into(),
-            Scene::TodayDay => "page-today-day".into(),
-            Scene::TodayNoApps => "page-today-no-apps".into(),
-            Scene::TodayTiles => "page-today-tiles".into(),
-            Scene::TodayOff => "page-today-off".into(),
-            Scene::TodayPicked => "page-today-picked".into(),
             Scene::RecordLive => "page-record-live".into(),
             Scene::RecordActivity => "record-activity".into(),
             Scene::RecordPaused => "record-paused-activity".into(),
@@ -1364,7 +1303,6 @@ impl Scene {
             Scene::ShelfPairing | Scene::ShelfPaired | Scene::ShelfPairedPhones => Some(PageKind::Shelf),
             Scene::AddonsDownloading | Scene::AddonsOn | Scene::AddonsOffline | Scene::AddonsFailed => Some(PageKind::Addons),
             Scene::ScriptReading | Scene::ScriptRecorder => Some(PageKind::Script),
-            Scene::TodayDay | Scene::TodayNoApps | Scene::TodayTiles | Scene::TodayOff | Scene::TodayPicked => Some(PageKind::Today),
             Scene::RecordLive => Some(PageKind::Record),
             Scene::AddonsRecorder | Scene::AddonsDownloader | Scene::AddonsPro | Scene::AddonsAbout | Scene::AddonsAboutSignedIn | Scene::AddonsProUntil => Some(PageKind::Addons),
             Scene::DownloadsEmpty => Some(PageKind::Downloads),
@@ -1445,11 +1383,6 @@ impl Scene {
                 | Scene::Page(PageKind::Oyenza)
                 | Scene::SettingsSigningIn
                 | Scene::SettingsSignedIn
-                | Scene::TodayDay
-                | Scene::TodayNoApps
-                | Scene::TodayTiles
-                | Scene::TodayOff
-                | Scene::TodayPicked
                 | Scene::AddonsAboutSignedIn
         )
     }
@@ -2098,7 +2031,6 @@ impl SelfTest {
         st.pinned = false;
         st.volume = VolumeState { level: 0.64, muted: false, known: true };
         st.power = fake_power(false);
-        st.stats = fake_stats();
         self.use_24h = st.settings.use_24h;
 
         // Album art + lyrics.
@@ -2770,7 +2702,6 @@ impl SelfTest {
         if scene == Scene::LowBatteryHud {
             st.power.percent = LOW_BATTERY;
         }
-        st.stats = fake_stats();
         st.volume = VolumeState { level: 0.64, muted: false, known: true };
         st.pinned = false;
         st.drag_hover = scene == Scene::ShelfDrop;
@@ -2779,7 +2710,7 @@ impl SelfTest {
         // Hide in full-screen apps (the default), except in the Stay on top scene.
         st.settings.hide_in_fullscreen = scene != Scene::SettingsStayOnTop;
         // Every tab in the row, except in the scene that hides two.
-        st.settings.hidden_tabs = if scene == Scene::SettingsTabs { vec!["today".into(), "tasks".into()] } else { Vec::new() };
+        st.settings.hidden_tabs = if scene == Scene::SettingsTabs { vec!["focus".into(), "tasks".into()] } else { Vec::new() };
         // Step aside is off in the app since 0.2.6; the self-test keeps drawing what's left of it.
         st.settings.step_aside = scene != Scene::SettingsAsideStay;
         // In the middle, except where the drag left it (`Phase::Drag`) and at the right edge.
@@ -2886,11 +2817,6 @@ impl SelfTest {
             _ => None,
         };
         st.oyenza = if scene.oyenza() { fake_oyenza(st, scene, now) } else { OyenzaState::default() };
-        // Today's list starts at today, or at the date clicked ten days on.
-        st.ui.today_pick = (scene == Scene::TodayPicked).then(|| poni_core::agenda::day_num(&st.day_key()).unwrap_or(0) + 10);
-        st.ui.today_jump = st.ui.today_pick.is_some();
-        st.ui.today_scroll = 0.0;
-        st.ui.today_drawn = now;
         // Add-ons: what the page shows (settings stay as they are, so the worker downloads nothing).
         let addon = match scene {
             Scene::AddonsDownloading => AddonStatus::Downloading { done: 1_300_000, total: DOWNLOADER.size() },

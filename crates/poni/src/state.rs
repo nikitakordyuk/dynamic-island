@@ -97,17 +97,6 @@ pub struct PowerState {
     pub saver: bool,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct SysStats {
-    pub valid: bool,
-    /// 0..=1
-    pub cpu: f32,
-    pub mem_used: u64,
-    pub mem_total: u64,
-    pub disk_free: u64,
-    pub disk_total: u64,
-    pub uptime_s: u64,
-}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum HudKind {
@@ -284,14 +273,6 @@ pub struct PageUiState {
     pub task_input: String,
     pub task_scroll: f32,
     pub shelf_scroll: f32,
-    /// The Today page's list: how far it's scrolled (DIPs), the date clicked
-    /// in its grid (days since 1970-01-01), and when it was last drawn (mono
-    /// time; a page drawn again after a while starts at today).
-    pub today_scroll: f32,
-    pub today_pick: Option<i64>,
-    /// The next draw scrolls the list to `today_pick` (or back to today).
-    pub today_jump: bool,
-    pub today_drawn: f64,
     /// Smoothly animated lyric scroll position (line index as float).
     pub lyric_pos: f32,
     pub lyric_track: String,
@@ -378,22 +359,7 @@ pub enum OyenzaLink {
     Connected { account: String },
 }
 
-/// Where the Today page's day stands (`OyenzaState::agenda`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum AgendaState {
-    /// Not asked yet since signing in or opening.
-    #[default]
-    Waiting,
-    /// `agenda` holds the latest answer.
-    Ready,
-    /// The last ask failed; `agenda` may still hold an older answer.
-    Failed,
-    /// The server has no day for Today (from before it, or switched off there).
-    Unavailable,
-}
-
-/// What the Oyenza tab and its notices show (`pages::oyenza`), and the Today
-/// page's day (`pages::today`). Oyen's moods never read any of it: money
+/// What the Oyenza tab and its notices show (`pages::oyenza`). Oyen's moods never read any of it: money
 /// never makes him happier or a bill sadder.
 #[derive(Clone, Debug, Default)]
 pub struct OyenzaState {
@@ -429,13 +395,6 @@ pub struct OyenzaState {
     pub shown: Vec<String>,
     /// Pinned before a sign-in code pinned the island open.
     pub pinned_before: Option<bool>,
-    /// The Today page's day (`poni_core::agenda`), kept in memory only, and
-    /// the unix time it came.
-    pub agenda: Option<poni_core::agenda::Answer>,
-    pub agenda_unix: Option<i64>,
-    pub agenda_state: AgendaState,
-    /// Signing in started from the Today page: back to it once connected.
-    pub from_today: bool,
     /// Whether the account has Studio Pro, as the server last said (None:
     /// not asked yet). Signing out forgets it with the rest.
     pub pro: Option<bool>,
@@ -608,7 +567,6 @@ pub struct AppState {
     pub power: PowerState,
     pub hud: Option<Hud>,
     pub notice: Option<Notice>,
-    pub stats: SysStats,
     /// The System page's readings and their last minute (empty while it's closed).
     pub system: poni_core::sysmon::Monitor,
     /// Show over games.
@@ -710,7 +668,6 @@ impl AppState {
             power: PowerState::default(),
             hud: None,
             notice: None,
-            stats: SysStats::default(),
             system: poni_core::sysmon::Monitor::default(),
             game: GameState::default(),
             shelf_thumbs: HashMap::new(),

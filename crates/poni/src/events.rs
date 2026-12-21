@@ -4,9 +4,8 @@
 //! `WM_APP_EVENT` to the island window; the UI thread drains the channel.
 
 use crate::gfx::Image;
-use crate::state::{MediaSession, PowerState, SysStats};
+use crate::state::{MediaSession, PowerState};
 use poni_core::lrc::Lyrics;
-use poni_core::agenda;
 use poni_core::oyenza::{Activity, Arrival, Bill, Saved};
 use poni_core::romanize::Ruby;
 use poni_core::timeline::Timeline;
@@ -100,17 +99,9 @@ pub enum OyenzaEvent {
     ActivityChecked,
     /// Bills due in the next 30 days, and the server's today (YYYY-MM-DD).
     Bills { today: String, bills: Vec<Bill> },
-    /// The day for the Today page, from the apps switched on in oyenza.app (asked
-    /// while the page is on screen).
-    Day(agenda::Answer),
-    /// The server has no day for the Today page (a server from before it, or
-    /// switched off there): the page stays as it was before signing in mattered.
-    DayUnavailable,
     /// Whether the account has Studio Pro (a server from before Pro: no),
     /// and when it ends, where the server says (`oyenza::ProAnswer`).
     Pro { pro: bool, until: Option<String> },
-    /// The day couldn't be read just now (offline, a server error).
-    DayFailed,
     NoteSaved(Vec<Saved>),
     /// The note wasn't saved; the island puts `text` back and says why (`code`).
     NoteFailed { text: String, code: String },
@@ -151,7 +142,6 @@ pub enum AppEvent {
     /// Files are being dragged over the island (true) or left (false).
     DragHover(bool),
     ShelfThumb { path: String, image: Option<Image> },
-    Stats(SysStats),
     /// The System page's latest reading and the minute behind it
     /// (`services::sysmon`, each second while the page is open).
     System(Box<poni_core::sysmon::Monitor>),

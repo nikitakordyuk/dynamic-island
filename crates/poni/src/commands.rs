@@ -62,8 +62,6 @@ pub enum OyenzaCmd {
     Undo(String),
     /// The Oyenza tab opened: today's money and the bills, now.
     Refresh,
-    /// Today's Try again: the day, now (unless just asked for).
-    RefreshDay,
     /// A Pro add-on's page, or Add-ons, opened: whether the account has
     /// Studio Pro, now (unless just asked).
     CheckPro,
@@ -156,8 +154,6 @@ pub enum Command {
     RecordPause,
     RecordResume,
     RecordStop,
-    /// Drop keyboard focus.
-    BlurText,
     /// Persist `AppState::store` soon.
     SaveStore,
     /// Persist `AppState::settings` now (after a page toggled a setting).
@@ -175,12 +171,8 @@ pub enum Command {
     /// plans, and where a voucher is used), and ask about Pro again as the
     /// person comes back.
     OpenAccount,
-    /// Start/stop the 1 Hz system-stats sampler.
-    WantStats(bool),
     /// Start with Windows on or off (the Settings page's switch).
     SetAutostart(bool),
-    /// Open the System page on this module (a Today ring was clicked).
-    OpenSystem(poni_core::sysmon::Module),
     /// Request an app's icon for the System page (arrives in `AppState::app_icons`).
     LoadAppIcon(String),
     /// Show over games: find out whether Windows lets Poni read frames

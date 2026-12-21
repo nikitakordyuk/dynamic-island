@@ -33,7 +33,7 @@ commit on `slim-down-rebrand`.
   - Covers: R1 · Verify: build + tests
 - [x] **9. Remove Health, IELTS and Meeting notes**
   - Covers: R1 · Verify: build + tests
-- [ ] **10. Remove Today**
+- [x] **10. Remove Today**
   - Covers: R1 · Verify: build + tests
 - [ ] **11. Remove the Oyenza account, Studio Pro and inference connect; AI tab and Downloader free**
   - Covers: R1, R3, R7 · Verify: build + tests; AI tab shows Claude limits without sign-in
@@ -88,3 +88,7 @@ commit on `slim-down-rebrand`.
   (local test servers) and scenes, and the add-ons' "taken down" list, which only IELTS used. Oyen's examiner
   drawing (`oyen::coach`), the IELTS and notes folders in `paths.rs` and two HTTP helpers went with them.
   Today's "Updated" line is empty until Today goes in task 10. Tests: poni 301, poni-core 443.
+- Task 10: the Today page, `poni_core::agenda`, the day polling in the Oyenza worker, and the once-a-second stats
+  sampler (`services/sysstats.rs`, only Today's tiles used it) removed, with `Command::{BlurText,OpenSystem,WantStats}`.
+  The header now always shows the date. Self-test scenes that started on Today start on Focus. Tests: poni 290,
+  poni-core 430.
