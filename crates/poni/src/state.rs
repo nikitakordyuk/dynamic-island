@@ -96,7 +96,6 @@ pub struct PowerState {
     pub saver: bool,
 }
 
-
 #[derive(Clone, Debug, PartialEq)]
 pub enum HudKind {
     Volume { level: f32, muted: bool },
@@ -212,34 +211,10 @@ pub struct PhoneTransfer {
     pub total: u64,
 }
 
-/// What the phone panel shows on its left and right.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub enum PhoneView {
-    /// Today's same-Wi-Fi QR code.
-    #[default]
-    Lan,
-    /// A pairing QR code (`services::pairdrop`): the link, its code and
-    /// until when (app clock) it works.
-    Pairing { url: String, qr: Option<QrMatrix>, until: f64 },
-    /// The paired phones, each with Remove.
-    Paired,
-}
-
-/// A paired phone as the panel lists it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PairedPhone {
-    /// Its room on the meeting server (what Remove names).
-    pub room: String,
-    pub name: String,
-    /// Unix seconds it last connected (0 = not yet).
-    pub seen: i64,
-}
-
 /// Phone drop while the Shelf's phone panel is open: the link, its QR code
 /// and what the phone is doing (`services::phonedrop` runs the server).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PhoneDrop {
-    pub view: PhoneView,
     /// A second line under `outcome` (None = the usual hint).
     pub outcome_line: Option<String>,
     /// The link the QR code carries (empty while starting or after an error).
@@ -258,10 +233,9 @@ pub struct PhoneDrop {
 impl PhoneDrop {
     /// The island stays open while a QR code waits for its first phone and
     /// while a phone waits for an answer. Once the panel has shown a result
-    /// (a phone paired, files arrived), or on the list of paired phones,
-    /// nothing waits: the island closes when the pointer leaves.
+    /// (files arrived), nothing waits: the island closes when the pointer leaves.
     pub fn holds_island(&self) -> bool {
-        let waiting = !matches!(self.view, PhoneView::Paired) && self.outcome.is_none();
+        let waiting = self.outcome.is_none();
         self.ask.is_some() || (waiting && self.error.is_none() && self.visitor.is_none() && self.transfer.is_none())
     }
 }
@@ -486,10 +460,6 @@ pub struct AppState {
     pub drag_hover: bool,
     /// Phone drop, while it's open.
     pub phone: Option<PhoneDrop>,
-    /// Paired phones, newest first (`services::pairdrop`).
-    pub paired: Vec<PairedPhone>,
-    /// Whether the meeting server answers (None = not asked yet: no pairs).
-    pub pair_server: Option<bool>,
     /// A notice that came while a full-screen app hid the island, and when
     /// ([`AppState::show_or_hold`]).
     pub held_notice: Option<(Notice, f64)>,
@@ -539,7 +509,6 @@ impl AppState {
         self.page == PageKind::Script && self.script.active
     }
 
-
     /// Something on the page on screen keeps the open island from closing.
     pub fn page_holds_island(&self) -> bool {
         self.phone_holds_island() || self.script_holds_island()
@@ -577,8 +546,6 @@ impl AppState {
             aside: false,
             drag_hover: false,
             phone: None,
-            paired: Vec::new(),
-            pair_server: None,
             held_notice: None,
             addons: BTreeMap::new(),
             script: poni_core::script::Reader::default(),
@@ -668,9 +635,6 @@ impl AppState {
         self.addon(poni_core::addons::SYSTEM.id) == AddonStatus::Ready
     }
 
-
-
-
     /// The Downloader add-on is on, with its tools in place: the Downloads tab shows.
     pub fn downloader_on(&self) -> bool {
         self.downloader_offered && self.addon(poni_core::addons::DOWNLOADER.id) == AddonStatus::Ready
@@ -690,22 +654,10 @@ impl AppState {
         p.hideable() && self.settings.hidden_tabs.iter().any(|k| k == p.key())
     }
 
-
     /// AI usage is on: the AI tab shows and its readers may run.
     pub fn ai_usage_on(&self) -> bool {
         self.settings.ai_usage_on()
     }
-
-
-
-
-
-
-
-
-
-
-
 
     /// Show `n` now or, while a full-screen app hides the island (`hidden`), keep
     /// it for when the island is back (`held_notice`, shown then if no older
@@ -847,20 +799,15 @@ mod tests {
         st.page = PageKind::Media;
         assert!(!st.phone_holds_island(), "another page: nothing to scan on screen");
         st.page = PageKind::Shelf;
-        // A phone finished pairing: the panel is back on its Wi-Fi code with a result.
-        st.phone.as_mut().unwrap().outcome = Some(("iPhone is paired".into(), true, 8.0));
+        // Files arrived: the panel shows the result, and nothing waits.
+        st.phone.as_mut().unwrap().outcome = Some(("3 photos are on the Shelf".into(), true, 8.0));
         assert!(!st.phone_holds_island());
         let pd = st.phone.as_mut().unwrap();
         pd.outcome = None;
-        pd.view = PhoneView::Paired;
-        assert!(!st.phone_holds_island(), "the paired list has no code to scan");
-        let pd = st.phone.as_mut().unwrap();
-        pd.view = PhoneView::Lan;
         pd.visitor = Some("iPhone".into());
         pd.ask = Some(PhoneAsk { id: 1, from: "iPhone".into(), files: vec![], total: 0 });
         assert!(st.phone_holds_island(), "a phone waits for an answer");
     }
-
 
     #[test]
     fn the_goal_notice_waits_while_a_full_screen_app_hides_the_island() {
@@ -1045,6 +992,5 @@ mod tests {
         let n = usage_notice(&said[0], st.accent, 0.0);
         assert_eq!((n.title.as_str(), n.subtitle.as_str(), n.color), ("Claude Code: 90% of 5-hour", "Resets 2:20 PM", st.accent));
     }
-
 
 }

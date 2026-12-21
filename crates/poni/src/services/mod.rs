@@ -17,7 +17,6 @@ pub mod http;
 pub mod imaging;
 pub mod lyrics;
 pub mod media;
-pub mod pairdrop;
 pub mod phonedrop;
 pub mod power;
 pub mod psu;
@@ -42,7 +41,6 @@ pub struct Services {
     _audio: Option<audio::AudioService>,
     _bluetooth: Option<bluetooth::BluetoothService>,
     fullscreen: Option<fullscreen::FullscreenWatcher>,
-    pairdrop: Option<pairdrop::PairDropService>,
     addons: Option<addons::AddonService>,
     /// Started at the first download ([`Services::download`]).
     downloader: std::cell::OnceCell<Option<downloader::DownloaderService>>,
@@ -72,8 +70,6 @@ impl Services {
         let audio = started("audio", audio::AudioService::start(sink.clone()));
         let bluetooth = started("bluetooth", bluetooth::BluetoothService::start(sink.clone()));
         let fullscreen = started("fullscreen", fullscreen::FullscreenWatcher::start(helper, sink.clone()));
-        // Asks nothing until a phone is paired.
-        let pairdrop = started("pair drop", pairdrop::PairDropService::start(sink.clone()));
         // Asleep unless an add-on is on; then it only checks the files it has.
         // The Microsoft Store build has no Downloader, whatever settings.json says.
         let store = crate::autostart::packaged();
@@ -83,7 +79,7 @@ impl Services {
             .map(|a| a.id)
             .collect();
         let addons = started("add-ons", addons::AddonService::start(sink.clone(), on));
-        Self { media, lyrics, _audio: audio, _bluetooth: bluetooth, fullscreen, pairdrop, addons, usage: std::cell::OnceCell::new(), downloader: std::cell::OnceCell::new(), sink: sink.clone() }
+        Self { media, lyrics, _audio: audio, _bluetooth: bluetooth, fullscreen, addons, usage: std::cell::OnceCell::new(), downloader: std::cell::OnceCell::new(), sink: sink.clone() }
     }
 
     pub fn stop(self, _helper: HWND) {
@@ -91,7 +87,6 @@ impl Services {
             f.stop();
         }
     }
-
 
     /// Run yt-dlp for `req` (the Downloader add-on's tools are in place).
     pub fn download(&self, req: poni_core::ytdlp::Request) {
@@ -113,7 +108,6 @@ impl Services {
             a.set(id, on);
         }
     }
-
 
     /// Step aside on (the band along the top edge of the island's monitor,
     /// screen pixels) or off: the full-screen watcher reports what reaches it.
@@ -142,8 +136,6 @@ impl Services {
         }
     }
 
-
-
     /// What the AI tab and its heads-up notices want (`App::set_usage_watch`).
     /// The worker's thread starts the first time either wants it and sleeps
     /// whenever neither does.
@@ -162,37 +154,6 @@ impl Services {
         if let Some(s) = self.usage.get_or_init(|| started("usage", usage::UsageService::start(self.sink.clone()))) {
             s.command(c);
         }
-    }
-
-    /// Show a pairing QR code: the link, or a sentence for the panel.
-    pub fn pair_begin(&self) -> Result<String, String> {
-        match &self.pairdrop {
-            Some(p) => p.begin_pairing(),
-            None => Err("Pairing couldn't start on this PC.".into()),
-        }
-    }
-
-    pub fn pair_cancel(&self) {
-        if let Some(p) = &self.pairdrop {
-            p.cancel_pairing();
-        }
-    }
-
-    pub fn pair_remove(&self, room: &str) {
-        if let Some(p) = &self.pairdrop {
-            p.remove(room);
-        }
-    }
-
-    /// The Shelf's files, which connected paired phones may save.
-    pub fn pair_shelf(&self, paths: Vec<std::path::PathBuf>) {
-        if let Some(p) = &self.pairdrop {
-            p.set_shelf(paths);
-        }
-    }
-
-    pub fn pairs(&self) -> Vec<poni_core::pairdrop::Pair> {
-        self.pairdrop.as_ref().map(|p| p.pairs()).unwrap_or_default()
     }
 
     /// The Apple Music token on disk was saved or removed.

@@ -37,7 +37,7 @@ commit on `slim-down-rebrand`.
   - Covers: R1 · Verify: build + tests
 - [x] **11. Remove the Oyenza account, Studio Pro and inference connect; AI tab and Downloader free**
   - Covers: R1, R3, R7 · Verify: build + tests; AI tab shows Claude limits without sign-in
-- [ ] **12. Remove the paired phone drop (drop.oyenza.com)**
+- [x] **12. Remove the paired phone drop (drop.oyenza.com)**
   - Covers: R3, R5 · Verify: build + tests; LAN phone drop works
 - [ ] **13. Remove the Oyen theme and character; Glass default**
   - Covers: R2 · Verify: build + tests; theme picker shows 4 themes
@@ -101,3 +101,7 @@ commit on `slim-down-rebrand`.
   `state.rs`. The Settings page's top row now shows the app's icon, name and version (`version::APP_NAME`).
   The Downloader still fetches ffmpeg.exe and NOTICE.txt from the author's GitHub pre-release (GitHub, not an
   Oyenza host). Tests: poni 283, poni-core 409, usage 192.
+- Task 12: paired phone drop removed (`poni_core::pairdrop`, `services/pairdrop.rs`, `examples/pairdrop_pc.rs`, the
+  Shelf panel's pairing views, `PairCmd`, `PhoneView`). str0m, sha2 and hmac left the dependency tree, with their
+  size profiles; notices regenerated. LAN phone drop untouched (its self-test scenes stay). Tests: poni 283,
+  poni-core 385.

@@ -48,15 +48,14 @@ use crate::activities::{HudTag, Mode};
 use crate::app::App;
 use crate::clock;
 use crate::gfx::{Image, ImageData};
-use crate::icons::Icon;
 use crate::island::Geom;
 use crate::pages::usage::Picture as AiPicture;
 use crate::pages::{self, PageKind};
 use crate::paths;
 use crate::png;
 use crate::state::{
-    AppState, FpsAccess, GameState, Hud, HudKind, LyricsState, LyricsStatus, MediaSession, Notice, NoticeAction,
-    PhoneAsk, PairedPhone, PhoneDrop, PhoneTransfer, PhoneView, PowerState, VolumeState,
+    AppState, FpsAccess, GameState, Hud, HudKind, LyricsState, LyricsStatus, MediaSession, Notice,
+    PhoneAsk, PhoneDrop, PhoneTransfer, PowerState, VolumeState,
 };
 use crate::ui::wid;
 use poni_core::addons::{Status as AddonStatus, DOWNLOADER, SCRIPT_READER, SYSTEM};
@@ -224,23 +223,9 @@ const GIB: u64 = 1024 * 1024 * 1024;
 /// The phone-drop link in the screenshots. Made up: no server answers it.
 const PHONE_URL: &str = "HTTP://192.168.1.20:53530/K7Q2M9XWZ4R8T6YB3NPV5HJC2D/";
 
-/// The pairing link in the screenshots: the contract's test secret, so no
-/// real pair can use it.
-const PAIR_URL: &str = "https://drop.oyenza.com/p#k=AAECAwQFBgcICQoLDA0ODw";
-
-/// Paired phones as the pairing scenes show them (made up).
-fn fake_paired(scene: Scene, unix: i64) -> Vec<PairedPhone> {
-    match scene {
-        Scene::ShelfPaired | Scene::ShelfPairedPhones | Scene::PairedNotice => vec![
-            PairedPhone { room: "geDM0jEhk4eiOz_li-FtORW2YlPBbebr7NsHjLkHI_4".into(), name: "Pixel 10".into(), seen: unix - 5 * 60 },
-            PairedPhone { room: "ZmFrZS1yb29tLWZvci10aGUtc2VsZi10ZXN0LWlwaG9u".into(), name: "iPhone".into(), seen: unix - 2 * 86_400 - 3600 },
-        ],
-        _ => Vec::new(),
-    }
-}
 
 /// Phone drop as each phone scene shows it (None = closed).
-fn fake_phone(scene: Scene, now: f64) -> Option<PhoneDrop> {
+fn fake_phone(scene: Scene) -> Option<PhoneDrop> {
     let ready = PhoneDrop { url: PHONE_URL.into(), qr: QrMatrix::encode(PHONE_URL), ..Default::default() };
     let files = vec![("IMG_2041.HEIC".to_string(), 2_480_112u64), ("IMG_2042.HEIC".to_string(), 2_391_870), ("Harbor walk.mov".to_string(), 18_402_331)];
     let total = files.iter().map(|f| f.1).sum();
@@ -256,13 +241,6 @@ fn fake_phone(scene: Scene, now: f64) -> Option<PhoneDrop> {
             transfer: Some(PhoneTransfer { id: 7, from: "iPhone".into(), file: 2, files: 3, done: 9_100_000, total }),
             ..ready
         }),
-        Scene::ShelfPairing => Some(PhoneDrop { view: PhoneView::Pairing { url: PAIR_URL.into(), qr: QrMatrix::encode(PAIR_URL), until: now + 580.0 }, ..ready }),
-        Scene::ShelfPaired => Some(PhoneDrop {
-            outcome: Some(("Pixel 10 is paired".into(), true, now + 60.0)),
-            outcome_line: Some("It can now send from any network, even with this panel closed.".into()),
-            ..ready
-        }),
-        Scene::ShelfPairedPhones => Some(PhoneDrop { view: PhoneView::Paired, ..ready }),
         _ => None,
     }
 }
@@ -724,14 +702,6 @@ enum Scene {
     SystemWaiting,
     /// Settings with Stay on top chosen for full-screen apps.
     SettingsStayOnTop,
-    /// Phone drop showing a pairing QR code (paired phones).
-    ShelfPairing,
-    /// A phone just finished pairing.
-    ShelfPaired,
-    /// The paired phones, each with Remove.
-    ShelfPairedPhones,
-    /// Files from a paired phone landed while the island was closed.
-    PairedNotice,
     /// System page: the graphics card.
     SystemGpu,
     /// Add-ons: the Downloader downloading.
@@ -931,10 +901,6 @@ const SCENES: &[Scene] = &[
     Scene::SettingsStayOnTop,
     // Appended so the numbers of the screenshots above stay the same. They
     // show an empty shelf: items shown again after ShelfEmpty would fade in.
-    Scene::ShelfPairing,
-    Scene::ShelfPaired,
-    Scene::ShelfPairedPhones,
-    Scene::PairedNotice,
     Scene::SystemGpu,
     // The Add-ons page: off (the "+" tab), then each state of a download.
     Scene::Page(PageKind::Addons),
@@ -1050,10 +1016,6 @@ impl Scene {
             Scene::SettingsStayOnTop => "page-settings-stay-on-top".into(),
             Scene::SettingsTabs => "page-settings-tabs".into(),
             Scene::SettingsTabsStore => "page-settings-tabs-store".into(),
-            Scene::ShelfPairing => "page-shelf-pairing".into(),
-            Scene::ShelfPaired => "page-shelf-paired".into(),
-            Scene::ShelfPairedPhones => "page-shelf-paired-phones".into(),
-            Scene::PairedNotice => "paired-received-notice".into(),
             Scene::SystemGpu => "page-system-gpu".into(),
             Scene::AddonsDownloading => "page-addons-downloading".into(),
             Scene::AddonsOn => "page-addons-on".into(),
@@ -1115,7 +1077,6 @@ impl Scene {
             | Scene::SystemGamesAllow
             | Scene::SystemPower
             | Scene::SystemPowerEstimate => Some(PageKind::System),
-            Scene::ShelfPairing | Scene::ShelfPaired | Scene::ShelfPairedPhones => Some(PageKind::Shelf),
             Scene::AddonsDownloading | Scene::AddonsOn | Scene::AddonsOffline | Scene::AddonsFailed => Some(PageKind::Addons),
             Scene::ScriptReading | Scene::ScriptRecorder => Some(PageKind::Script),
             Scene::RecordLive => Some(PageKind::Record),
@@ -2515,10 +2476,8 @@ impl SelfTest {
         };
         // A new song's title shows for its few seconds (held here).
         st.ui.peek_until = if scene == Scene::AsidePeek { now + 30.0 } else { 0.0 };
-        st.phone = fake_phone(scene, now);
-        st.paired = fake_paired(scene, st.unix);
-        st.pair_server = (!st.paired.is_empty() || scene == Scene::ShelfPairing).then_some(true);
-        let empty_shelf = matches!(scene, Scene::ShelfEmpty | Scene::ShelfPairing | Scene::ShelfPaired | Scene::ShelfPairedPhones);
+        st.phone = fake_phone(scene);
+        let empty_shelf = matches!(scene, Scene::ShelfEmpty);
         st.store.shelf.items = if empty_shelf { Vec::new() } else { self.shelf_items.clone() };
         if !empty_shelf {
             for (path, thumb) in &self.shelf_thumbs {
@@ -2556,17 +2515,6 @@ impl SelfTest {
             _ => None,
         };
         st.notice = match scene {
-            Scene::PairedNotice => Some(Notice {
-                icon: Icon::Phone,
-                color: palette::GREEN,
-                title: "3 files from Pixel 10 are on the Shelf".into(),
-                title_dim: String::new(),
-                subtitle: "Open the Shelf to see them".into(),
-                until,
-                action: Some(NoticeAction::OpenPage(PageKind::Shelf)),
-                inline: None,
-                reveal: None,
-            }),
             Scene::MessageNotice | Scene::MessageHidden => {
                 let choices = NotificationSettings { text: scene == Scene::MessageNotice, ..Default::default() };
                 crate::pages::notifications::message_notice(&sample_message(), &choices, st.accent, now).map(|n| Notice { until, ..n })

@@ -34,20 +34,6 @@ pub enum PhoneCmd {
     Answer { id: u64, accept: bool },
 }
 
-/// Paired phones (also in the Shelf's phone panel; `services::pairdrop`).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum PairCmd {
-    /// Show a pairing QR code in the panel.
-    Begin,
-    /// Back to the same-Wi-Fi code (a pairing code stops working).
-    Back,
-    /// Show the paired phones.
-    List,
-    /// Forget a paired phone (by its room on the meeting server).
-    Remove(String),
-}
-
-
 /// Requests for Notifications (`services::notifications`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NotifyCmd {
@@ -94,7 +80,6 @@ impl std::fmt::Debug for UsageCmd {
         }
     }
 }
-
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
@@ -145,7 +130,6 @@ pub enum Command {
     /// Show over games: ask Windows once for the right to read frames.
     AllowFps,
     Phone(PhoneCmd),
-    Pair(PairCmd),
     /// Notifications.
     Notify(NotifyCmd),
     Usage(UsageCmd),
