@@ -1,6 +1,6 @@
-Third-party notices for Oyenza Studio
+Third-party notices for Dynamic Island
 
-Oyenza Studio's own code is under the MIT license (LICENSE). The parts below come
+Dynamic Island's own code (a fork of Dynamic Island) is under the MIT license (LICENSE). The parts below come
 from others and keep their own terms.
 
 ------------------------------------------------------------------------------
@@ -197,10 +197,10 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ------------------------------------------------------------------------------
-Rust crates built into poni.exe
+Rust crates built into dynamic-island.exe
 
 Written by tools/make_notices.py from Cargo.lock. Each of these crates offers the
-MIT license (some also Apache-2.0 or the Unlicense), and Oyenza Studio uses each one
+MIT license (some also Apache-2.0 or the Unlicense), and Dynamic Island uses each one
 under MIT, except those whose notice is written out above. Crates with the same
 license text share one copy.
 

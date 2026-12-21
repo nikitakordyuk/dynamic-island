@@ -558,7 +558,7 @@ mod tests {
         assert_eq!(joined(&japanese_ruby(&words)).1, "shite wa ikenai");
         // A word ending in the particle (本当は, one word in the dictionaries).
         assert_eq!(japanese_ruby(&[w("本当は", "ほんとうは", true)]), vec![rb("本当は", "hontou wa")]);
-        // Oyenza Studio's dictionary gives kana words no reading: the display is the kana.
+        // Dynamic Island's dictionary gives kana words no reading: the display is the kana.
         let words = [w("時", "とき", true), w("には", "", false)];
         assert_eq!(joined(&japanese_ruby(&words)).1, "toki ni wa");
         // は starting a line, and words that only end in は, stay as they are.

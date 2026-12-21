@@ -41,7 +41,7 @@ commit on `slim-down-rebrand`.
   - Covers: R3, R5 · Verify: build + tests; LAN phone drop works
 - [x] **13. Remove the Oyen theme and character; Glass default**
   - Covers: R2 · Verify: build + tests; theme picker shows 4 themes
-- [ ] **14. Rebrand: identifiers, icon, version info, visible strings, docs, license**
+- [x] **14. Rebrand: identifiers, icon, version info, visible strings, docs, license**
   - Files: `Cargo.toml`, `res/`, `build.rs`, `paths.rs`, `autostart.rs`, `window.rs`, `app.rs`, `tools/make-icon.ps1`, docs
   - Covers: R8, R9, R10, R11
   - Verify: exe name, folders, Run value, icon, About
@@ -109,3 +109,10 @@ commit on `slim-down-rebrand`.
   Settings window's "Oyenza account" section). Glass is the default; `"oyen"` in settings.json reads as Glass
   (`serde(alias)`). New `brand.rs` draws a placeholder app mark (lilac pill on a dark tile) until the real icon
   lands in task 14. Memory at start went from ~80 MB to ~91 MB: Glass keeps a copy of the screen behind the island.
+- Task 14: visible name, version info, User-Agents, MiniMax header and texts now say Dynamic Island; exe
+  `dynamic-island.exe` (`[[bin]]` rename, crate stays `poni`), data in `%APPDATA%\DynamicIsland` and
+  `%LOCALAPPDATA%\DynamicIsland`, mutex, Run value and window classes renamed. Icon redrawn by the new
+  `tools/make_icon.py` (lilac island on a dark tile). Kept on purpose: "Oyenza Studio Recorder" (a separate app)
+  and `poni_core::addons::RELEASES` (add-on files are hosted on the original project's releases). README,
+  PRIVACY and AGENTS rewritten for the fork; ARCHITECTURE renamed with a fork note (some sections are stale).
+  Data from `%APPDATA%\Poni` is not migrated. Debug build at rest with Glass: ~104 MB.

@@ -1,6 +1,10 @@
-# Oyenza Studio architecture
+# Dynamic Island architecture
 
-Oyenza Studio is a "living notch" for Windows 10/11: a black island that hangs from the
+> **Fork note.** This document comes from Oyenza Studio. Some sections still describe parts this fork removed
+> (the Mac app, the Oyenza account, Prayer times, Stocks, Caffeine, Health, IELTS, Meeting notes, Today,
+> paired phones, the Oyen theme and the update feed). The code is the source of truth.
+
+Dynamic Island is a "living notch" for Windows 10/11: a black island that hangs from the
 top-centre of the screen, shows live activities (media, timers, pop-ups) while
 collapsed, and expands on hover into pages (Music + synced lyrics, Today,
 Shelf, Tasks, Focus, AI and Oyenza, plus the add-ons' Health, IELTS, Notes,
@@ -8,8 +12,8 @@ System, Script, Prayer, Stocks, Caffeine and Downloads pages once they are switc
 small web page on the local network so a phone can send files to it.
 
 It was called Oyen Poni until 0.2.0, and plain Poni before that. The code keeps the
-old short name where people don't see it: the crates (`poni`, `poni-core`), `poni.exe`,
-its folders (`%LOCALAPPDATA%\Programs\Poni`, `%APPDATA%\Poni`), the uninstall key and
+old short name where people don't see it: the crates (`poni`, `poni-core`), `dynamic-island.exe`,
+its folders (`%LOCALAPPDATA%\Programs\Poni`, `%APPDATA%\DynamicIsland`), the uninstall key and
 Run value, `Local\Poni.Island`, the Mac bundle id `com.oyenza.poni` and the `PONI_*`
 variables. Changing those would break upgrades and settings, so they stay. New
 crates take the new name (`studio-usage`, `studio-diorama`).
@@ -18,7 +22,7 @@ crates take the new name (`studio-usage`, `studio-diorama`).
 
 | Crate | What | Builds on |
 |---|---|---|
-| `crates/poni-core` | Pure logic + models: geometry/colour, springs, LRC parsing, LRCLIB URL/JSON, Apple Music lyrics (web-player token, API replies, TTML), romaji under Japanese, Korean and Chinese lyrics (`romanize/`; Japanese kanji come from Windows' reading analyzer, or from Oyenza Studio's own dictionary, `romanize/ja_dict.rs` with `data/ja-readings.dic.zst`, built by `tools/make_ja_dict.py`, which both apps download as the Japanese readings add-on), player metadata fix-ups, Pomodoro, the steps snapshot Oyenza sends (`health.rs`), tasks, shelf, settings, JSON store, SVG path parser, Oyen's face (`oyen/`, a port of the Oyenza app's built face, checked against its Swift port by `oyen/swift_check.rs`), Phone drop (`phonedrop/`: the LAN web server, the phone page, safe file names, QR codes), add-ons (`addons.rs`: each add-on's files with their size and SHA-256, and what the Add-ons page says; `sha256.rs` checks them), prayer times (`prayer/`: Adhan's sun math ported from adhan-js, with Kemenag RI's rules for Indonesia, Umm al-Qura for Saudi Arabia and each country's method elsewhere, checked against Kemenag's published 2026 schedule, Oyen Umroh's engine and adhan-js itself; Kemenag's places are `addons/sholat/places.json`; the world's cities are small files on the website, `site/places/1/`, built by `tools/make_world_places.py` and read by `prayer/world.rs`), the Caffeine add-on's numbers (`caffeine.rs`: the drinks by shots and beans or by serving, the curve of the caffeine still in the body, last call and the reminder's time, every number's source in docs/caffeine.md), the System page's arithmetic (`sysmon.rs`: CPU load, per-app usage from two process lists, the process list's binary layout, a minute of history, number formats), the whole PC's power (`power.rs`: the Corsair HXi/RMi and MSI Ai power supplies' USB protocols, decoded from their replies, and the estimate when a PSU doesn't report). **No OS calls** beyond `std` file and socket I/O (`store`, `phonedrop`), so the server's tests run over real sockets anywhere. | any OS (`cargo test -p poni-core`) |
+| `crates/poni-core` | Pure logic + models: geometry/colour, springs, LRC parsing, LRCLIB URL/JSON, Apple Music lyrics (web-player token, API replies, TTML), romaji under Japanese, Korean and Chinese lyrics (`romanize/`; Japanese kanji come from Windows' reading analyzer, or from Dynamic Island's own dictionary, `romanize/ja_dict.rs` with `data/ja-readings.dic.zst`, built by `tools/make_ja_dict.py`, which both apps download as the Japanese readings add-on), player metadata fix-ups, Pomodoro, the steps snapshot Oyenza sends (`health.rs`), tasks, shelf, settings, JSON store, SVG path parser, Oyen's face (`oyen/`, a port of the Oyenza app's built face, checked against its Swift port by `oyen/swift_check.rs`), Phone drop (`phonedrop/`: the LAN web server, the phone page, safe file names, QR codes), add-ons (`addons.rs`: each add-on's files with their size and SHA-256, and what the Add-ons page says; `sha256.rs` checks them), prayer times (`prayer/`: Adhan's sun math ported from adhan-js, with Kemenag RI's rules for Indonesia, Umm al-Qura for Saudi Arabia and each country's method elsewhere, checked against Kemenag's published 2026 schedule, Oyen Umroh's engine and adhan-js itself; Kemenag's places are `addons/sholat/places.json`; the world's cities are small files on the website, `site/places/1/`, built by `tools/make_world_places.py` and read by `prayer/world.rs`), the Caffeine add-on's numbers (`caffeine.rs`: the drinks by shots and beans or by serving, the curve of the caffeine still in the body, last call and the reminder's time, every number's source in docs/caffeine.md), the System page's arithmetic (`sysmon.rs`: CPU load, per-app usage from two process lists, the process list's binary layout, a minute of history, number formats), the whole PC's power (`power.rs`: the Corsair HXi/RMi and MSI Ai power supplies' USB protocols, decoded from their replies, and the estimate when a PSU doesn't report). **No OS calls** beyond `std` file and socket I/O (`store`, `phonedrop`), so the server's tests run over real sockets anywhere. | any OS (`cargo test -p poni-core`) |
 | `crates/studio-usage` | The AI tab's readers: one per AI coding service behind one contract, heads-up notices from their readings, and inference.oyenza.com's device connect; see [AI usage](#ai-usage). Pure, like poni-core, and built for size. | any OS (`cargo test -p studio-usage`) |
 | `crates/studio-diorama` | The Diorama theme's picture: the resting pill as a small window onto a pixel-art place that keeps the day's hours (a house, a tree, a sky that follows the clock, and a glass ball that rolls from the house to the tree as night falls). `render` turns a `Moment` (the minute, when the sun rises and sets, where the ball is, what the clock says) into the pill's pixels for a `View` (its size and the display's scale); `width` and `H` are the pill's size (`LONG` by 38, about a notch). `Moment::slid` is the place with the ball slid by hand: the time runs on with the ball through the next sunset or sunrise. No clock, no state and no OS calls: the app says what time it is and draws the result as an image (`pill/diorama.rs`), so Windows and the Mac show the same pixels. Pure, with no dependencies, and built for size: it paints once a minute while the pill rests and for the frames of the ball's roll, never in a frame of anything else. | any OS (`cargo test -p studio-diorama`) |
 | `crates/poni` | The Windows app (Win32 + Direct2D + WinRT via `windows` 0.58) | Windows only (`cargo wcheck` / `cargo wbuild` cross from macOS/Linux) |
@@ -273,7 +277,7 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect);  // draw + handle input
   (WASAPI shared-mode capture on a `poni-mic` thread that exists only while
   recording, turned into 16 kHz mono WAV by `poni_core::ielts::Downmix`),
   music paused and played again, and files deleted once used
-  (`%LOCALAPPDATA%\Poni\ielts\`). The page holds the island open while a
+  (`%LOCALAPPDATA%\DynamicIsland\ielts\`). The page holds the island open while a
   session runs. The self-test plays one turn against a server of its own on
   127.0.0.1 (`ielts-turn`). On the Mac the page says it's coming (its audio is
   `mac/services/{mic,voice}.rs`, wired in next).
@@ -287,11 +291,11 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect);  // draw + handle input
   default playback device's own sound (WASAPI loopback, opened by
   `services::mic::open_endpoint`), mixed onto one 16 kHz mono track by the
   clock (`notes::Mixer`: loopback sends nothing while nothing plays) and
-  written as five-minute WAV parts in `%LOCALAPPDATA%\Poni\notes\`; a new
+  written as five-minute WAV parts in `%LOCALAPPDATA%\DynamicIsland\notes\`; a new
   default device (a headset plugged in) is followed. After Stop, a
   `poni-notes-send` thread, only while a meeting is handed over, sends the
   parts (`Client::post_bytes`), asks every 4 s until the notes are
-  written, saves them as Markdown in `Documents\Oyenza Studio\Notes` and
+  written, saves them as Markdown in `Documents\Dynamic Island\Notes` and
   deletes the audio, which is kept for Try again until then. The closed
   island shows Oyen listening (`Activity::Notes`, ambient frames while it
   shows). The Mac runs the same `services::notes` with its own two sources
@@ -337,24 +341,24 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect);  // draw + handle input
 | `state.rs`, `events.rs`, `commands.rs` | shared contracts |
 | `pages/*.rs` | expanded pages |
 | `last_call.rs` | the Caffeine add-on's reminder: the minute it shows (`poni_core::caffeine::reminder_at`, worked out again only when the drinks, the settings or the day change), once a day, as a notice from `tick`; the app's wake time includes it; nothing runs in between |
-| `services/*.rs` | media (Apple Music's own progress slider and back button through UI Automation in `applemusic_ui`: it declines both from Windows' media controls), lyrics/http, audio, bluetooth, fullscreen, clipboard (plain-text read and write for paste and the Apple Music token; nothing watches it), imaging, ielts (the IELTS page's calls, microphone and voice, only while that page is open or a session runs), mic (WASAPI capture, only while recording), notes (Meeting notes: the microphone and the PC's own sound, only while recording; the hand-over to the server, only after Stop until the notes are saved), voice (Oyen's clips, only while one plays), oyenza, power, sound, stocks (the Stocks page's prices from oyenza.trade, only while the page is open), notifications (Notifications: Windows' notification listener, in the Store copy only, event-driven while it is on and Windows allows it), sysstats, usage (the AI tab's readings: each service's own sign-in files and server, only while the tab is open or the heads-up notices are on; see [AI usage](#ai-usage)), phonedrop (started and stopped by the Shelf's phone panel), sysmon (the System page's readings: each second while the page is open or a game's readout shows, a light reading a second for the kept minute while it's closed; all of it rests while nobody is at the PC, the kept minute also on battery saver; while the page is open on a desktop it also loads NVML for an NVIDIA card's watts and reads a power supply that reports over USB, both closed with the page), psu (that power supply: found among the HID devices by its USB ids, read with requests only, replies matched to them), addons (add-on files: downloaded from their GitHub pre-release, or a tool's own release for the Downloader's yt-dlp and QuickJS-ng, when an add-on is switched on, checked against the size and SHA-256 in `poni_core::addons`, deleted when it is switched off; asleep otherwise), downloader (the Downloader's yt-dlp: one per download, without a window, in a job object that ends it and what it started; nothing between downloads), frames (Show over games' frame count: a real-time event tracing session of the game's Present calls, only while the readout shows; the one-time OK that lets the app read it is `poni.exe --allow-fps <SID>`, run elevated) |
+| `services/*.rs` | media (Apple Music's own progress slider and back button through UI Automation in `applemusic_ui`: it declines both from Windows' media controls), lyrics/http, audio, bluetooth, fullscreen, clipboard (plain-text read and write for paste and the Apple Music token; nothing watches it), imaging, ielts (the IELTS page's calls, microphone and voice, only while that page is open or a session runs), mic (WASAPI capture, only while recording), notes (Meeting notes: the microphone and the PC's own sound, only while recording; the hand-over to the server, only after Stop until the notes are saved), voice (Oyen's clips, only while one plays), oyenza, power, sound, stocks (the Stocks page's prices from oyenza.trade, only while the page is open), notifications (Notifications: Windows' notification listener, in the Store copy only, event-driven while it is on and Windows allows it), sysstats, usage (the AI tab's readings: each service's own sign-in files and server, only while the tab is open or the heads-up notices are on; see [AI usage](#ai-usage)), phonedrop (started and stopped by the Shelf's phone panel), sysmon (the System page's readings: each second while the page is open or a game's readout shows, a light reading a second for the kept minute while it's closed; all of it rests while nobody is at the PC, the kept minute also on battery saver; while the page is open on a desktop it also loads NVML for an NVIDIA card's watts and reads a power supply that reports over USB, both closed with the page), psu (that power supply: found among the HID devices by its USB ids, read with requests only, replies matched to them), addons (add-on files: downloaded from their GitHub pre-release, or a tool's own release for the Downloader's yt-dlp and QuickJS-ng, when an add-on is switched on, checked against the size and SHA-256 in `poni_core::addons`, deleted when it is switched off; asleep otherwise), downloader (the Downloader's yt-dlp: one per download, without a window, in a job object that ends it and what it started; nothing between downloads), frames (Show over games' frame count: a real-time event tracing session of the game's Present calls, only while the readout shows; the one-time OK that lets the app read it is `dynamic-island.exe --allow-fps <SID>`, run elevated) |
 | `settings_window.rs`, `settings_host.rs` | the Settings window: its sections, rows and drawing (shared with the Mac), and the Windows window that shows them |
 | `dragdrop.rs`, `shell.rs`, `tray.rs`, `autostart.rs` | OS integration |
 | `version.rs` | which build this is for the menu's About line: the version, and from `build.rs` release, test build (commit) or local build, and the day CI built it |
 | `updates.rs` | new versions, the app's side: when to read the update file (`update.json` remembers), the island's notice ("Update available x", Hide), the offer the menu and Settings show, and on Windows the new version's Setup (downloaded first, run with `/S /reopen` now or before the next start); the Update sheet it opens is drawn by `pages/settings.rs` (rules in `poni_core::update`, the read and signature check in `services/update.rs`; docs/updates.md) |
-| `selftest.rs` | `poni.exe --selftest <dir>` scripted screenshots for CI |
+| `selftest.rs` | `dynamic-island.exe --selftest <dir>` scripted screenshots for CI |
 
 ## Data
 
-* Settings: `%APPDATA%\Poni\settings.json` (created with defaults; tray → "Open settings file", or the Settings window's About).
-* Data (tasks, shelf, focus stats, the Stocks list, the Caffeine drinks): `%APPDATA%\Poni\data.json`. Drinks logged by the old Water page stay in it untouched (`water`).
-* Cache + log: `%LOCALAPPDATA%\Poni\` (`lyrics\*.json`, `poni.log`), plus the Apple Music
+* Settings: `%APPDATA%\DynamicIsland\settings.json` (created with defaults; tray → "Open settings file", or the Settings window's About).
+* Data (tasks, shelf, focus stats, the Stocks list, the Caffeine drinks): `%APPDATA%\DynamicIsland\data.json`. Drinks logged by the old Water page stay in it untouched (`water`).
+* Cache + log: `%LOCALAPPDATA%\DynamicIsland\` (`lyrics\*.json`, `poni.log`), plus the Apple Music
   token sealed with DPAPI (`apple-music-token.bin`) and the web player's public
   developer token (`apple-music-web.json`).
-* Phone drop: received files go to `Downloads\Oyenza Studio` (`paths::phone_inbox_dir`),
+* Phone drop: received files go to `Downloads\Dynamic Island` (`paths::phone_inbox_dir`),
   staged in a `.oyen-poni-incoming-<n>` folder there until every file of a send has arrived.
 * Oyenza (optional): the sign-in, this PC's own key, sealed with DPAPI
-  (`%LOCALAPPDATA%\Poni\oyenza-link.bin`; `oyenza-revoke.bin` while a sign-out
+  (`%LOCALAPPDATA%\DynamicIsland\oyenza-link.bin`; `oyenza-revoke.bin` while a sign-out
   still has to reach the server). The worker (`services/oyenza.rs`) asks
   api.oyenza.app on its own thread, paced by the PC's use and power, and
   checks the tab's day list every 15 s only while the tab is on screen
@@ -368,7 +372,7 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect);  // draw + handle input
   `pages/today.rs`, which keeps the stat tiles for a server without the day.
 * AI usage (optional): keys typed into the AI tab and inference.oyenza.com's
   key, each sealed with DPAPI in its own file
-  (`%LOCALAPPDATA%\Poni\usage-<name>.bin`; on a Mac an owner-only file in
+  (`%LOCALAPPDATA%\DynamicIsland\usage-<name>.bin`; on a Mac an owner-only file in
   `~/Library/Application Support/Poni/`); which services are hidden or added
   and the notices switch in `settings.json` (`usage`); the readings in memory
   only. See [AI usage](#ai-usage).
@@ -408,7 +412,7 @@ service by service, in people's words: [docs/ai-usage.md](docs/ai-usage.md).
   `Trouble` the tab says in plain words. The rules at the top of `lib.rs` bind
   every reader: read only, never refresh another app's sign-in, a sign-in
   goes only to its own service's server and never into the log, an error or
-  a snapshot, ask as Oyenza Studio (never another app's `User-Agent`), and
+  a snapshot, ask as Dynamic Island (never another app's `User-Agent`), and
   unknown is not zero. `alerts.rs` turns a service's readings into heads-up
   notices (near, out, back after a reset); `oyenza.rs` also holds
   inference.oyenza.com's device connect (start, poll, the read-only `oyis_`
@@ -476,7 +480,7 @@ cargo test -p poni-core          # logic tests, any OS
 cargo test -p studio-diorama     # the Diorama theme's picture, any OS
 python3 tools/make_ja_dict.py    # rebuild the Japanese reading dictionary, fixes in tools/ja_dict_fixes.csv (--check compares)
 cargo wcheck                     # type-check the Windows app from macOS/Linux
-cargo wbuild                     # cross-build target/x86_64-pc-windows-gnu/release/poni.exe (needs mingw-w64)
+cargo wbuild                     # cross-build target/x86_64-pc-windows-gnu/release/dynamic-island.exe (needs mingw-w64)
 cargo build -p poni --release    # on Windows (MSVC)
 cargo mcheck                     # type-check the Mac app from Linux/Windows (no linker needed)
 cargo build -p poni --release    # on a Mac: the Mac app (tools/make_mac_app.sh makes the .app and DMG)

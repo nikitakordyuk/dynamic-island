@@ -7,8 +7,7 @@ version = "0.2.33"
 edition = "2021"
 publish = false
 license = "MIT"
-repository = "https://github.com/lucacadalora/oyenza-studio"
-homepage = "https://github.com/lucacadalora/oyenza-studio"
+repository = "https://github.com/nikitakordyuk/dynamic-island"
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }

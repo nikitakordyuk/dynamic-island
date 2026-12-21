@@ -11,13 +11,13 @@ BEGIN
   BEGIN
     BLOCK "040904B0"
     BEGIN
-      VALUE "CompanyName", "Jatevo Labs\0"
-      VALUE "FileDescription", "Oyenza Studio - a living notch for Windows\0"
+      VALUE "CompanyName", "Nikita Kordyuk\0"
+      VALUE "FileDescription", "Dynamic Island - a living notch for Windows\0"
       VALUE "FileVersion", "0.2.33\0"
-      VALUE "InternalName", "poni\0"
-      VALUE "LegalCopyright", "Copyright (C) 2026 Jatevo Labs\0"
-      VALUE "OriginalFilename", "poni.exe\0"
-      VALUE "ProductName", "Oyenza Studio\0"
+      VALUE "InternalName", "dynamic-island\0"
+      VALUE "LegalCopyright", "Copyright (C) 2026 Jatevo Labs, 2026 Nikita Kordyuk\0"
+      VALUE "OriginalFilename", "dynamic-island.exe\0"
+      VALUE "ProductName", "Dynamic Island\0"
       VALUE "ProductVersion", "0.2.33\0"
     END
   END

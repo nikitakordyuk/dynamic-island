@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Build the fonts Oyenza Studio ships (crates/poni/res/fonts) from Outfit.
+"""Build the fonts Dynamic Island ships (crates/poni/res/fonts) from Outfit.
 
 Outfit (SIL Open Font License 1.1, github.com/Outfitio/Outfit-Fonts) is the
-Oyenza Studio website's typeface; the Oyen theme writes every Latin letter in it.
+Dynamic Island website's typeface; Pill and Diorama write every Latin letter in it.
 Google Fonts publishes it as one variable font. The island wants four plain
 weights (Regular, Medium, SemiBold, Bold) that every Windows text stack loads,
 so this script cuts them out of the variable font, and adds the pinyin tone

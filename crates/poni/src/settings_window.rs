@@ -1,4 +1,4 @@
-//! The Settings window's content: every setting Oyenza Studio has, in a
+//! The Settings window's content: every setting Dynamic Island has, in a
 //! sidebar of sections (General, Appearance, Island, Music and lyrics,
 //! Pop-ups, Tabs, Add-ons, Focus, AI, Oyenza, About), called
 //! Advanced settings. The last row of the island's Settings page (behind
@@ -355,9 +355,9 @@ const THEMES: [(Theme, &str, &str); 4] = [
 ];
 /// Start with Windows, or at login on a Mac (its menu bar says so).
 const AUTOSTART: (&str, &str) = if cfg!(target_os = "macos") {
-    ("Start at login", "Opens Oyenza Studio when you log in")
+    ("Start at login", "Opens Dynamic Island when you log in")
 } else {
-    ("Start with Windows", "Opens Oyenza Studio when you sign in")
+    ("Start with Windows", "Opens Dynamic Island when you sign in")
 };
 const WIDTH_STEP: f32 = 20.0;
 const OFFSET_STEP: i32 = 100;
@@ -1410,7 +1410,7 @@ fn draw_version(ui: &mut Ui, r: Rect, sf: &Surfaces) {
     crate::brand::app_icon(ui.c, Point::new(head.x + 20.0, cy), 40.0);
     let tx = head.x + 54.0;
     let right = head.right();
-    ui.c.text("Oyenza Studio", Rect::new(tx, cy - 20.0, (right - tx).max(0.0), 22.0), &TextStyle::headline());
+    ui.c.text("Dynamic Island", Rect::new(tx, cy - 20.0, (right - tx).max(0.0), 22.0), &TextStyle::headline());
     ui.c.text(&format!("Version {VERSION}"), Rect::new(tx, cy + 2.0, (right - tx).max(0.0), 17.0), &TextStyle::footnote().color(palette::TEXT_DIM));
 }
 
