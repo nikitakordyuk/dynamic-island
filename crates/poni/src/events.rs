@@ -6,7 +6,6 @@
 use crate::gfx::Image;
 use crate::state::{MediaSession, PowerState};
 use poni_core::lrc::Lyrics;
-use poni_core::oyenza::{Activity, Arrival, Bill, Saved};
 use poni_core::romanize::Ruby;
 use poni_core::timeline::Timeline;
 use std::sync::mpsc::Sender;
@@ -80,36 +79,6 @@ pub enum LyricsResult {
     Error(String),
 }
 
-/// What the Oyenza worker reports (`services::oyenza`).
-#[derive(Clone, Debug)]
-pub enum OyenzaEvent {
-    /// The sign-in saved on this PC was found at start (no notice).
-    Restored { account: String },
-    /// A sign-in code to show, the oyenza.app address that takes it, and how long it lasts.
-    Connecting { code: String, url: String, expires_in_s: u64 },
-    Connected { account: String },
-    /// Signing in stopped without a key: `expired`, `denied`, `offline` or `other`.
-    ConnectFailed(String),
-    ConnectCancelled,
-    /// Money that just arrived or went out by itself (oldest first).
-    Money { arrived: Vec<Arrival> },
-    /// The last 7 days of transactions, for the Oyenza page (while it's open).
-    Activity(Activity),
-    /// Asked again while the page is open: nothing changed.
-    ActivityChecked,
-    /// Bills due in the next 30 days, and the server's today (YYYY-MM-DD).
-    Bills { today: String, bills: Vec<Bill> },
-    /// Whether the account has Studio Pro (a server from before Pro: no),
-    /// and when it ends, where the server says (`oyenza::ProAnswer`).
-    Pro { pro: bool, until: Option<String> },
-    NoteSaved(Vec<Saved>),
-    /// The note wasn't saved; the island puts `text` back and says why (`code`).
-    NoteFailed { text: String, code: String },
-    Undone,
-    UndoFailed(String),
-    /// Signed out: from the tray, or by the server (disconnected in oyenza.app).
-    Disconnected { by_server: bool },
-}
 
 pub enum AppEvent {
     /// The current media session changed (None = nothing playing / no session).
@@ -152,7 +121,6 @@ pub enum AppEvent {
     Phone(poni_core::phonedrop::Event),
     /// Paired phones: pairing done, the list changed, files from a phone.
     Paired(poni_core::pairdrop::MeetEvent),
-    Oyenza(OyenzaEvent),
     /// Where an add-on's files stand (`services::addons`).
     Addon { id: &'static str, status: poni_core::addons::Status },
     /// One of yt-dlp's lines for download `id` (`services::downloader`).
@@ -162,8 +130,7 @@ pub enum AppEvent {
     /// Notifications: what Windows allows, and new notifications
     /// (`services::notifications`).
     Notify(crate::services::notifications::NotifyEvent),
-    /// The AI tab's readings, typed keys, inference.oyenza.com's link and
-    /// heads-up notices (`services::usage`).
+    /// The AI tab's readings, typed keys and heads-up notices (`services::usage`).
     Usage(crate::services::usage::UsageEvent),
     /// Start with Windows is on (true) or off, read for the Settings page.
     Autostart(bool),

@@ -2,6 +2,8 @@
 //! the version, plus where the build came from (build.rs fills these in).
 
 const REPO: &str = "https://github.com/lucacadalora/oyenza-studio";
+/// The app's name, wherever people see it.
+pub const APP_NAME: &str = "Oyenza Studio";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// "release" (a release tag's CI build), "test" (any other CI build) or "local".
 const KIND: &str = env!("PONI_BUILD_KIND");

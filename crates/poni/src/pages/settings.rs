@@ -4,26 +4,23 @@
 //! window opens, so the two never overlap. The window draws this page's
 //! account row, switch, picker and Check now.
 //!
-//! The Oyenza account comes first: the Oyenza app's icon, then signing in
-//! (the code itself shows on the Oyenza page), who is signed in, and
-//! Disconnect. Under a line, what the tray menu also changes: the theme and
+//! The app's icon, name and version come first. Under a line, what the tray
+//! menu also changes: the theme and
 //! the idle look as pickers, four switches, and Hide or Stay on top in
 //! full-screen apps; this copy's version; and which of the island's own pages
-//! (Music, Today, Shelf, Tasks, Focus) have a tab.
+//! (Music, Shelf, Tasks, Focus) have a tab.
 //! A change saves at once and applies the way the tray's does
 //! (`Command::SaveSettings`).
 
 use crate::activities::text_with_dim;
-use crate::commands::{Command, OyenzaCmd};
+use crate::commands::Command;
 use crate::gfx::{TextStyle, Weight};
 use crate::icons::Icon;
-use crate::pages::PageKind;
 use crate::pill::status;
-use crate::state::{AppState, OyenzaLink};
-use crate::ui::{wid, wid_n, PillStyle, Ui, PILL_GAP, PILL_REGULAR, PILL_SMALL};
+use crate::state::AppState;
+use crate::ui::{wid, wid_n, Ui, PILL_SMALL};
 use crate::version::VERSION;
 use poni_core::geom::{palette, Color, Point, Rect};
-use poni_core::oyenza;
 use poni_core::settings::{IdleStyle, Theme};
 
 /// Account row, a line, the pickers under their labels (or a row each on a
@@ -35,7 +32,7 @@ const TABS_Y: f32 = SWITCHES_Y + ROWS as f32 * ROW_H;
 const ADVANCED_Y: f32 = TABS_Y + ROW_H;
 const HEIGHT: f32 = ADVANCED_Y + ROW_H;
 const ACCOUNT_H: f32 = 44.0;
-/// The Oyenza app's icon, and the text column right of it.
+/// The app's icon, and the text column right of it.
 const ICON: f32 = 36.0;
 const TEXT_X: f32 = 48.0;
 const RULE_Y: f32 = 54.0;
@@ -65,8 +62,6 @@ const SWITCH_W: f32 = 30.0;
 const ADVANCED_ICON: f32 = 15.0;
 const SWITCH_H: f32 = 18.0;
 const KNOB_INSET: f32 = 2.0;
-/// Oyenza's colour, as on the Oyenza page.
-const OYENZA: Color = palette::ORANGE;
 /// The tabs row's chips, like the Record page's inputs.
 const CHIP_H: f32 = 24.0;
 const CHIP_PAD: f32 = 8.0;
@@ -137,9 +132,9 @@ pub fn height(_st: &AppState) -> f32 {
     HEIGHT
 }
 
-/// While a sign-in code waits, its time left counts down each second.
-pub fn next_wake(st: &AppState) -> Option<f64> {
-    matches!(st.oyenza.link, OyenzaLink::Connecting { .. }).then(|| st.now.floor() + 1.0)
+/// Nothing on the page changes by itself.
+pub fn next_wake(_st: &AppState) -> Option<f64> {
+    None
 }
 
 pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
@@ -344,57 +339,17 @@ fn flip(st: &mut AppState, sw: Switch, on: Option<bool>) {
     st.cmd(Command::SaveSettings);
 }
 
-// ---------------------------------------------------------------- account
+// ---------------------------------------------------------------- the app's row
 
-pub(crate) fn draw_account(ui: &mut Ui, st: &mut AppState, r: Rect) {
+
+/// The app's icon, then its name over its version.
+pub(crate) fn draw_account(ui: &mut Ui, _st: &mut AppState, r: Rect) {
     let cy = r.center().y;
     crate::oyen::app_icon(ui.c, Point::new(r.x + ICON / 2.0, cy), ICON);
-    match st.oyenza.link.clone() {
-        OyenzaLink::Off => {
-            let label = "Sign in with Oyenza";
-            let w = ui.pill_width(label, false, false);
-            let b = Rect::new(r.right() - w, cy - PILL_REGULAR / 2.0, w, PILL_REGULAR);
-            if ui.pill(wid("settings.sign-in"), b, label, None, PillStyle::Primary(OYENZA)).clicked {
-                st.cmd(Command::Oyenza(OyenzaCmd::SignIn));
-            }
-            account_text(ui, r, b.x, "Oyenza", "Sign in to see money in and bills due here.");
-        }
-        OyenzaLink::Connecting { code, until, .. } => {
-            let cancel_w = ui.pill_width("Cancel", false, true);
-            let cancel = Rect::new(r.right() - cancel_w, cy - PILL_SMALL / 2.0, cancel_w, PILL_SMALL);
-            if ui.pill(wid("settings.cancel"), cancel, "Cancel", None, PillStyle::Utility).clicked {
-                st.cmd(Command::Oyenza(OyenzaCmd::Cancel));
-            }
-            let show_w = ui.pill_width("Show code", false, true);
-            let show = Rect::new(cancel.x - PILL_GAP - show_w, cancel.y, show_w, PILL_SMALL);
-            if ui.pill(wid("settings.show-code"), show, "Show code", None, PillStyle::Primary(OYENZA)).clicked {
-                st.cmd(Command::SetPage(PageKind::Oyenza));
-            }
-            let line = format!("Code {code} · works for {}", oyenza::code_time_left(until - st.now));
-            account_text(ui, r, show.x, "Signing in to Oyenza", &line);
-        }
-        OyenzaLink::Connected { account } => {
-            let dis_w = ui.pill_width("Disconnect", false, true);
-            let dis = Rect::new(r.right() - dis_w, cy - PILL_SMALL / 2.0, dis_w, PILL_SMALL);
-            if ui.pill(wid("settings.disconnect"), dis, "Disconnect", None, PillStyle::Utility).clicked {
-                st.cmd(Command::Oyenza(OyenzaCmd::Disconnect));
-            }
-            // Sums and senders straight away on the island (off: they wait for Show).
-            let label = "Show amounts";
-            let lw = ui.c.measure(label, &TextStyle::body(), 300.0).0.ceil();
-            let row = Rect::new(dis.x - 2.0 * ROW_BLEED - lw - 10.0 - SWITCH_W, cy - ROW_H / 2.0, lw + 10.0 + SWITCH_W, ROW_H);
-            let on = st.settings.oyenza_show_amounts;
-            if switch_row(ui, wid("settings.amounts"), row, label, Some(on), st.accent) {
-                st.settings.oyenza_show_amounts = !on;
-                st.cmd(Command::SaveSettings);
-            }
-            account_text(ui, r, row.x - ROW_BLEED, "Oyenza", &format!("Signed in as {account}"));
-        }
-    }
+    account_text(ui, r, r.right(), crate::version::APP_NAME, &format!("Version {VERSION}"));
 }
 
-/// The account's name over one dim line, between Oyen and `right` (where
-/// the row's buttons start).
+/// A name over one dim line, between the icon and `right`.
 fn account_text(ui: &mut Ui, r: Rect, right: f32, title: &str, line: &str) {
     let x = r.x + TEXT_X;
     let w = (right - 16.0 - x).max(0.0);

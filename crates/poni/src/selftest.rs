@@ -55,8 +55,8 @@ use crate::pages::{self, PageKind};
 use crate::paths;
 use crate::png;
 use crate::state::{
-    AppState, FpsAccess, GameState, Hud, HudKind, InlineAction, LyricsState, LyricsStatus, MediaSession, Notice, NoticeAction, OyenzaLink,
-    OyenzaState, PhoneAsk, PairedPhone, PhoneDrop, PhoneTransfer, PhoneView, PowerState, VolumeState,
+    AppState, FpsAccess, GameState, Hud, HudKind, LyricsState, LyricsStatus, MediaSession, Notice, NoticeAction,
+    PhoneAsk, PairedPhone, PhoneDrop, PhoneTransfer, PhoneView, PowerState, VolumeState,
 };
 use crate::ui::wid;
 use poni_core::addons::{Status as AddonStatus, DOWNLOADER, SCRIPT_READER, SYSTEM};
@@ -64,7 +64,6 @@ use poni_core::notifications::NotificationSettings;
 use poni_core::datetime::{days_from_civil, LocalDateTime};
 use poni_core::geom::{palette, Color, Point, Rect};
 use poni_core::lrc::{parse_lrc, Lyrics};
-use poni_core::oyenza::{Activity, Bill, Day, DayPick, Saved, Seen, Txn, WalletRef};
 use poni_core::phonedrop::QrMatrix;
 use poni_core::pomodoro::{Phase as PomoPhase, RunState};
 use poni_core::power::{PowerReading, PsuReading, Rail};
@@ -579,119 +578,6 @@ fn system_readings(p: crate::services::sysmon::Probe) -> (bool, String) {
 }
 
 
-/// Oyenza, signed in as an example account (all made up): a week of
-/// transactions with today's newest just landed (it glows), and bills due
-/// tomorrow and later.
-fn fake_oyenza(st: &AppState, scene: Scene, now: f64) -> OyenzaState {
-    let iso = |t: i64| {
-        let (y, m, d) = poni_core::datetime::civil_from_days(t.div_euclid(86_400));
-        let s = t.rem_euclid(86_400);
-        format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", s / 3600, s % 3600 / 60, s % 60)
-    };
-    // Today's rows a few minutes to hours ago, or, early in the day, spread over the time since midnight
-    // (`share` of it), so their times stay apart and in order; earlier days at set times.
-    let since_midnight = st.local.hour as i64 * 3600 + st.local.minute as i64 * 60 + st.local.second as i64;
-    let midnight = st.unix - since_midnight;
-    let ago = |minutes: i64, share: f64| iso(st.unix - (minutes * 60).min((since_midnight as f64 * share) as i64));
-    let on = |days_ago: i64, h: i64, m: i64| iso(midnight - days_ago * 86_400 + h * 3600 + m * 60);
-    let txn = |id: &str, kind: &str, title: &str, text: &str, wallet: (&str, &str), at: String, auto: bool| Txn {
-        id: id.into(),
-        kind: kind.into(),
-        title: title.into(),
-        amount: 1.0,
-        text: text.into(),
-        category: None,
-        wallet: Some(WalletRef { name: wallet.0.into(), color: wallet.1.into() }),
-        to_wallet: None,
-        at,
-        auto,
-    };
-    let (bca, gopay, ovo, cash) = (("BCA", "#0060AF"), ("GoPay", "#00AED6"), ("OVO", "#4C3494"), ("Cash", "#8E8E93"));
-    let day = |n: i64| st.local.add_days(n).day_key();
-    let mut transfer = txn("t1", "transfer", "", "Rp 500.000", bca, ago(545, 0.9), false);
-    transfer.to_wallet = Some(WalletRef { name: gopay.0.into(), color: gopay.1.into() });
-    let today = Day {
-        date: day(0),
-        count: 5,
-        in_sum: 1_250_000.0,
-        out: 152_000.0,
-        in_text: "Rp 1.250.000".into(),
-        out_text: "Rp 152.000".into(),
-        rows: vec![
-            txn("t5", "income", "Gaji Oktober", "Rp 1.250.000", bca, ago(2, 0.04), true),
-            txn("t4", "expense", "Kopi susu", "Rp 25.000", gopay, ago(33, 0.25), false),
-            txn("t3", "expense", "Grab ke rumah", "Rp 38.000", ovo, ago(128, 0.5), false),
-            txn("t2", "expense", "Tokopedia · Kabel USB-C", "Rp 89.000", bca, ago(427, 0.75), true),
-            transfer,
-        ],
-    };
-    let yesterday = Day {
-        date: day(-1),
-        count: 4,
-        in_sum: 200_000.0,
-        out: 395_000.0,
-        in_text: "Rp 200.000".into(),
-        out_text: "Rp 395.000".into(),
-        rows: vec![
-            txn("y4", "expense", "Makan siang", "Rp 40.000", gopay, on(1, 12, 40), false),
-            txn("y3", "expense", "Listrik PLN", "Rp 350.000", bca, on(1, 10, 2), true),
-            txn("y2", "income", "Uang masuk", "Rp 200.000", gopay, on(1, 9, 15), true),
-            txn("y1", "expense", "Parkir", "Rp 5.000", cash, on(1, 8, 10), false),
-        ],
-    };
-    let thursday = Day {
-        date: day(-2),
-        count: 2,
-        in_sum: 0.0,
-        out: 172_000.0,
-        in_text: "Rp 0".into(),
-        out_text: "Rp 172.000".into(),
-        rows: vec![txn("w2", "expense", "Bensin", "Rp 150.000", bca, on(2, 18, 20), false), txn("w1", "expense", "Kopi", "Rp 22.000", gopay, on(2, 8, 45), false)],
-    };
-    let empty = |n: i64| Day { date: day(-n), count: 0, in_sum: 0.0, out: 0.0, in_text: "Rp 0".into(), out_text: "Rp 0".into(), rows: Vec::new() };
-    let days = vec![today.clone(), yesterday, thursday, empty(3), empty(4), empty(5), empty(6)];
-    // Everything was on the page a while ago except today's newest, which just landed.
-    let mut seen = Seen::default();
-    let mut before = days.clone();
-    before[0].rows.remove(0);
-    seen.note(&before, now - 120.0);
-    seen.note(&days, now - 12.0);
-    let link = match scene {
-        Scene::OyenzaSignIn | Scene::SettingsSigningIn => OyenzaLink::Connecting {
-            code: "KPJX-TMNQ".into(),
-            url: "https://oyenza.app/connect?code=KPJX-TMNQ".into(),
-            // Pinned on every step, so the countdown reads 9:41 in the screenshot.
-            until: now + 581.0,
-        },
-        _ => OyenzaLink::Connected { account: "a•••@example.com".into() },
-    };
-    let bill = |kind: &str, name: &str, due: String, text: Option<&str>| Bill { kind: kind.into(), name: name.into(), due, amount: text.map(|_| 1.0), text: text.map(Into::into) };
-    OyenzaState {
-        link,
-        activity: Some(Activity { cursor: "42".into(), today: day(0), days }),
-        seen,
-        day: match scene {
-            Scene::OyenzaYesterday => DayPick::Past(1),
-            Scene::OyenzaTomorrow => DayPick::Tomorrow,
-            _ => DayPick::Today,
-        },
-        bills: vec![
-            // Today's page lists a bill due today; the Oyenza tab's scenes keep it tomorrow.
-            bill("subscription", "Spotify", day(1), Some("Rp 54.990")),
-            bill("card", "Kartu Kredit BCA", day(1), None),
-            bill("subscription", "Netflix", day(5), Some("Rp 54.000")),
-            bill("subscription", "Google One", day(8), Some("Rp 26.900")),
-            bill("card", "Kartu Kredit Mandiri", day(17), None),
-        ],
-        bills_today: st.day_key(),
-        updated_unix: Some(st.unix - 8),
-        saved: (scene == Scene::OyenzaSaved).then(|| {
-            let kopi = Saved { id: "s1".into(), title: "Kopi".into(), amount: 25_000.0, text: "Rp 25.000".into(), category: Some("Makan & Minum".into()), wallet: "GoPay".into() };
-            (vec![kopi], now + 9.5)
-        }),
-        ..OyenzaState::default()
-    }
-}
 
 
 /// The WhatsApp message in the Notifications scenes (made up: the self-test
@@ -824,24 +710,8 @@ enum Scene {
     ShelfPhoneReceive,
     /// Click the first header tab on the Focus page; expect the Music page.
     TabClick,
-    /// Oyenza: money arrived, its sum hidden behind Show.
-    OyenzaMoney,
-    /// ...and after Show.
-    OyenzaMoneyShown,
-    /// Oyenza: the day before a subscription renews.
-    OyenzaBill,
-    /// The Oyenza tab signed out: what signing in brings, and Sign in.
-    OyenzaSignedOut,
-    /// The Oyenza tab while a sign-in code waits for approval.
-    OyenzaSignIn,
-    /// The Oyenza tab right after a spend was saved (Undo showing).
-    OyenzaSaved,
     /// Click the gear in the header; expect Settings.
     GearClick,
-    /// Settings while a sign-in code waits for approval.
-    SettingsSigningIn,
-    /// Settings signed in to Oyenza.
-    SettingsSignedIn,
     /// System page on a desktop (no battery): Memory and its apps.
     SystemMemory,
     /// System page: the drives and disk activity.
@@ -872,12 +742,6 @@ enum Scene {
     AddonsOffline,
     /// Add-ons: a file came back wrong.
     AddonsFailed,
-    /// The Oyenza page on yesterday (a dot on Today: something new there).
-    OyenzaYesterday,
-    /// The Oyenza page on tomorrow's bills.
-    OyenzaTomorrow,
-    /// Oyenza: a card charge read from the bank's email, its sum hidden.
-    OyenzaMoneyOut,
     /// Show over games: the readout over a game.
     GameStats,
     /// ...before the one-time OK: the frame rate waits, the rest shows.
@@ -944,7 +808,7 @@ enum Scene {
     Ai(AiPicture),
     /// The AI tab's heads-up notice: Claude Code close to its 5-hour limit.
     AiNotice,
-    /// ...and Codex out of it, Oyenza Inference connected: its nudge.
+    /// ...and Codex out of it.
     AiNoticeOut,
     /// Settings with Focus and Tasks taken off the tab row: their chips
     /// struck through, the header's row without them.
@@ -952,17 +816,6 @@ enum Scene {
     /// Settings in the Store copy: Notifications' chip beside the island's
     /// own pages, on as everyone's starts, and its bell in the header's row.
     SettingsTabsStore,
-    /// The Add-ons page signed out where the Downloader is offered, its
-    /// tools in place from before: the Downloader and Notifications stay
-    /// off, each saying "Sign in with your Oyenza account".
-    AddonsPro,
-    /// What a Pro add-on does, the page its row opens without Pro.
-    AddonsAbout,
-    /// ...signed in to an account without Studio Pro.
-    AddonsAboutSignedIn,
-    /// The Add-ons page signed in with Studio Pro that a voucher gave: its
-    /// last day beside the intro.
-    AddonsProUntil,
     /// A song playing on the closed island, which a real press, a move
     /// sideways and the release drag to the right (`Phase::Drag`): it
     /// stays closed there, and a click on it there still opens it.
@@ -974,8 +827,7 @@ enum Scene {
 
 /// The AI tab's notice in its scenes, worded by the real alerts from two
 /// readings of a 5-hour limit that resets in 2 h 20 min, on the app's clock:
-/// Claude Code from 70 to 90 %, or Codex from 70 % to all used with Oyenza
-/// Inference connected.
+/// Claude Code from 70 to 90 %, or Codex from 70 % to all used.
 fn ai_alert(st: &AppState, out: bool) -> Option<studio_usage::alerts::Alert> {
     use studio_usage::{alerts, ProviderId, Snapshot, Source, Window, WindowKind};
     let id = if out { ProviderId::Codex } else { ProviderId::Claude };
@@ -983,7 +835,7 @@ fn ai_alert(st: &AppState, out: bool) -> Option<studio_usage::alerts::Alert> {
         windows: vec![Window::new(WindowKind::Session, "5-hour", used).resets(Some(st.unix + 2 * 3600 + 20 * 60)).length(Some(18_000))],
         ..Snapshot::new(id, st.unix, Source::Online)
     };
-    let cfg = alerts::AlertCfg { inference: out, ..st.usage_alert_cfg() };
+    let cfg = st.usage_alert_cfg();
     alerts::changes(Some(&read(0.7)), &read(if out { 1.0 } else { 0.9 }), st.unix, &cfg).into_iter().next()
 }
 
@@ -1067,18 +919,9 @@ const SCENES: &[Scene] = &[
     Scene::ShelfEmpty,
     Scene::Page(PageKind::Tasks),
     // In the Clipboard page's place (it left the app), so the numbers stay.
-    Scene::OyenzaSignedOut,
     Scene::Page(PageKind::Focus),
     Scene::TabClick,
-    Scene::OyenzaMoney,
-    Scene::OyenzaMoneyShown,
-    Scene::OyenzaBill,
-    Scene::Page(PageKind::Oyenza),
-    Scene::OyenzaSignIn,
-    Scene::OyenzaSaved,
     Scene::GearClick,
-    Scene::SettingsSigningIn,
-    Scene::SettingsSignedIn,
     Scene::Page(PageKind::System),
     Scene::SystemMemory,
     Scene::SystemDrives,
@@ -1099,9 +942,6 @@ const SCENES: &[Scene] = &[
     Scene::AddonsOn,
     Scene::AddonsOffline,
     Scene::AddonsFailed,
-    Scene::OyenzaYesterday,
-    Scene::OyenzaTomorrow,
-    Scene::OyenzaMoneyOut,
     Scene::GameStats,
     Scene::GameStatsAllow,
     Scene::SystemGames,
@@ -1151,16 +991,13 @@ const SCENES: &[Scene] = &[
     Scene::Page(PageKind::Notifications),
     Scene::NotifyAsk,
     Scene::NotifyNoPackage,
-    // The AI tab, with Studio Pro after Focus, in every picture the page has
+    // The AI tab after Focus, in every picture the page has
     // (`AiPicture::ALL`): plans, troubles, nothing found, the first look,
-    // Oyenza Inference connecting and connected, the Services list and a
-    // key being typed there.
+    // the Services list and a key being typed there.
     Scene::Ai(AiPicture::Plans),
     Scene::Ai(AiPicture::Troubles),
     Scene::Ai(AiPicture::Empty),
     Scene::Ai(AiPicture::Looking),
-    Scene::Ai(AiPicture::Connect),
-    Scene::Ai(AiPicture::Inference),
     Scene::Ai(AiPicture::Services),
     Scene::Ai(AiPicture::Key),
     // Its heads-up notices on the closed island.
@@ -1177,13 +1014,9 @@ const SCENES: &[Scene] = &[
     // listening, writing, the notes, and the closed island while he listens,
     // all made up (`seed_notes`).
     // The Add-ons page signed out, without Pro: no Downloader row.
-    Scene::AddonsPro,
     // The island dragged along the top edge, closed, then open at the edge.
     Scene::IslandDrag,
     Scene::IslandOpenAtEdge,
-    Scene::AddonsAbout,
-    Scene::AddonsAboutSignedIn,
-    Scene::AddonsProUntil,
     // Meeting notes' live words, all made up (`seed_notes`, nothing records
     // and no line is opened): the words while Oyen listens, the same while
     // the line reconnects, and the page before a meeting with the switch on.
@@ -1207,16 +1040,8 @@ impl Scene {
             Scene::ShelfPhoneAsk => "page-shelf-phone-ask".into(),
             Scene::ShelfPhoneReceive => "page-shelf-phone-receive".into(),
             Scene::TabClick => "tab-click-media".into(),
-            Scene::OyenzaMoney => "oyenza-money".into(),
-            Scene::OyenzaMoneyShown => "oyenza-money-shown".into(),
-            Scene::OyenzaBill => "oyenza-bill".into(),
-            Scene::OyenzaSignedOut => "page-oyenza-signed-out".into(),
-            Scene::OyenzaSignIn => "page-oyenza-signin".into(),
-            Scene::OyenzaSaved => "page-oyenza-saved".into(),
             // Reached by clicking the gear: the signed-out Settings page.
             Scene::GearClick => "page-settings".into(),
-            Scene::SettingsSigningIn => "page-settings-signing-in".into(),
-            Scene::SettingsSignedIn => "page-settings-signed-in".into(),
             Scene::SystemMemory => "page-system-memory".into(),
             Scene::SystemDrives => "page-system-drives".into(),
             Scene::SystemNetwork => "page-system-network".into(),
@@ -1234,9 +1059,6 @@ impl Scene {
             Scene::AddonsOn => "page-addons-on".into(),
             Scene::AddonsOffline => "page-addons-offline".into(),
             Scene::AddonsFailed => "page-addons-failed".into(),
-            Scene::OyenzaYesterday => "page-oyenza-yesterday".into(),
-            Scene::OyenzaTomorrow => "page-oyenza-tomorrow".into(),
-            Scene::OyenzaMoneyOut => "oyenza-money-out".into(),
             Scene::GameStats => "game-stats".into(),
             Scene::GameStatsAllow => "game-stats-allow".into(),
             Scene::SystemGames => "page-system-games".into(),
@@ -1268,10 +1090,6 @@ impl Scene {
             Scene::Ai(p) => p.name().into(),
             Scene::AiNotice => "ai-notice".into(),
             Scene::AiNoticeOut => "ai-notice-out".into(),
-            Scene::AddonsPro => "page-addons-pro".into(),
-            Scene::AddonsAbout => "page-addons-about".into(),
-            Scene::AddonsAboutSignedIn => "page-addons-about-signed-in".into(),
-            Scene::AddonsProUntil => "page-addons-pro-until".into(),
             Scene::IslandDrag => "island-dragged".into(),
             Scene::IslandOpenAtEdge => "island-open-at-edge".into(),
         }
@@ -1282,10 +1100,7 @@ impl Scene {
             Scene::Page(p) => Some(p),
             Scene::ShelfDrop | Scene::ShelfEmpty | Scene::ShelfPhone | Scene::ShelfPhoneAsk | Scene::ShelfPhoneReceive => Some(PageKind::Shelf),
             Scene::TabClick => Some(PageKind::ALL[0]),
-            Scene::OyenzaSignedOut | Scene::OyenzaSignIn | Scene::OyenzaSaved | Scene::OyenzaYesterday | Scene::OyenzaTomorrow => Some(PageKind::Oyenza),
             Scene::GearClick
-            | Scene::SettingsSigningIn
-            | Scene::SettingsSignedIn
             | Scene::SettingsStayOnTop
             | Scene::SettingsTabs
             | Scene::SettingsTabsStore
@@ -1304,7 +1119,7 @@ impl Scene {
             Scene::AddonsDownloading | Scene::AddonsOn | Scene::AddonsOffline | Scene::AddonsFailed => Some(PageKind::Addons),
             Scene::ScriptReading | Scene::ScriptRecorder => Some(PageKind::Script),
             Scene::RecordLive => Some(PageKind::Record),
-            Scene::AddonsRecorder | Scene::AddonsDownloader | Scene::AddonsPro | Scene::AddonsAbout | Scene::AddonsAboutSignedIn | Scene::AddonsProUntil => Some(PageKind::Addons),
+            Scene::AddonsRecorder | Scene::AddonsDownloader => Some(PageKind::Addons),
             Scene::DownloadsEmpty => Some(PageKind::Downloads),
             Scene::NotifyAsk | Scene::NotifyNoPackage => Some(PageKind::Notifications),
             Scene::Ai(_) => Some(PageKind::Ai),
@@ -1317,7 +1132,7 @@ impl Scene {
     /// The Downloader is offered (Windows outside the Store build), in its
     /// own scenes only: the other Add-ons pictures keep their rows.
     fn downloader(self) -> bool {
-        matches!(self, Scene::Page(PageKind::Downloads) | Scene::DownloadsEmpty | Scene::AddonsDownloader | Scene::DownloadActivity | Scene::AddonsPro)
+        matches!(self, Scene::Page(PageKind::Downloads) | Scene::DownloadsEmpty | Scene::AddonsDownloader | Scene::DownloadActivity)
             || self.addon_state()
     }
 
@@ -1326,9 +1141,9 @@ impl Scene {
         matches!(self, Scene::AddonsDownloading | Scene::AddonsOn | Scene::AddonsOffline | Scene::AddonsFailed)
     }
 
-    /// Signed in to an account with Studio Pro: the Downloader's own scenes
-    /// and the AI tab's, which only Pro shows.
-    fn pro(self) -> bool {
+    /// AI usage switched on: the AI tab's scenes, and the Downloader's (so
+    /// the AI tab sits in their tab row, as it did with Studio Pro).
+    fn ai_on(self) -> bool {
         matches!(
             self,
             Scene::Page(PageKind::Downloads)
@@ -1340,7 +1155,6 @@ impl Scene {
                 | Scene::AddonsOffline
                 | Scene::AddonsFailed
                 | Scene::Ai(_)
-                | Scene::AddonsProUntil
         )
     }
 
@@ -1367,25 +1181,6 @@ impl Scene {
         crate::state::RecView { phase: Some(phase), elapsed_ms, at: now + 3600.0, ..Default::default() }
     }
 
-    /// Scenes that show something from Oyenza (every other one is signed out,
-    /// so their screenshots stay what they were before Oyenza).
-    fn oyenza(self) -> bool {
-        matches!(
-            self,
-            Scene::OyenzaMoney
-                | Scene::OyenzaMoneyShown
-                | Scene::OyenzaBill
-                | Scene::OyenzaSignIn
-                | Scene::OyenzaSaved
-                | Scene::OyenzaYesterday
-                | Scene::OyenzaTomorrow
-                | Scene::OyenzaMoneyOut
-                | Scene::Page(PageKind::Oyenza)
-                | Scene::SettingsSigningIn
-                | Scene::SettingsSignedIn
-                | Scene::AddonsAboutSignedIn
-        )
-    }
 
     fn expanded(self) -> bool {
         self.page().is_some()
@@ -2217,7 +2012,7 @@ impl SelfTest {
                 let steps = steps + 1;
                 let waited = now - since;
                 let timed_out = waited > self.settle_limit(app);
-                // No picture mid-blink: the eyes, and Oyen in the Oyenza tab.
+                // No picture mid-blink: the eyes, and Oyen beside the pin.
                 let blinking = (scene == Scene::IdleEyes && mid_blink()) || (scene.expanded() && crate::oyen::mid_rest_move(clock::mono(), 0.3));
                 let ready = steps >= MIN_STEPS && stable >= STABLE_STEPS && !blinking;
                 if ready || timed_out {
@@ -2302,20 +2097,19 @@ impl SelfTest {
                 // then General and Appearance light.
                 let mut list: Vec<_> = crate::settings_window::sections(&app.st).into_iter().map(|s| (s, false)).collect();
                 list.extend([(crate::settings_window::Section::General, true), (crate::settings_window::Section::Appearance, true)]);
-                // AI usage takes Studio Pro: its section as an account with Pro has it.
+                // AI usage's section, as it shows once switched on.
                 let ai = crate::settings_window::Section::Ai;
                 if !list.contains(&(ai, false)) {
                     list.push((ai, false));
                 }
                 match list.get(k) {
                     Some(&(section, light)) => {
-                        let was = (app.st.oyenza.link.clone(), app.st.oyenza.pro);
+                        let was = app.st.settings.addon_on(poni_core::addons::AI_USAGE.id);
                         if section == ai {
-                            app.st.oyenza.link = OyenzaLink::Connected { account: "a\u{2022}\u{2022}\u{2022}@example.com".into() };
-                            app.st.oyenza.pro = Some(true);
+                            app.st.settings.set_addon(poni_core::addons::AI_USAGE.id, true);
                         }
                         let (w, h, px) = app.selftest_settings_shot(section, light);
-                        (app.st.oyenza.link, app.st.oyenza.pro) = was;
+                        app.st.settings.set_addon(poni_core::addons::AI_USAGE.id, was);
                         let name = format!("settings-window-{}{}", section.key(), if light { "-light" } else { "" });
                         let sized = w > 0 && h > 0 && px.len() == (w as usize) * (h as usize) * 4;
                         // The card is opaque where the sidebar meets the content.
@@ -2762,20 +2556,6 @@ impl SelfTest {
             _ => None,
         };
         st.notice = match scene {
-            Scene::OyenzaMoney | Scene::OyenzaMoneyShown => {
-                let hidden = scene == Scene::OyenzaMoney;
-                Some(Notice {
-                    icon: Icon::MoneyIn,
-                    color: palette::GREEN,
-                    title: "Money in · BCA".into(),
-                    title_dim: String::new(),
-                    subtitle: if hidden { "Amount and sender hidden".into() } else { "Rp 1.250.000 · Gaji Oktober".into() },
-                    until,
-                    action: Some(NoticeAction::OpenPage(PageKind::Oyenza)),
-                    inline: Some(InlineAction::ShowAmount),
-                    reveal: hidden.then(|| "Rp 1.250.000 · Gaji Oktober".into()),
-                })
-            }
             Scene::PairedNotice => Some(Notice {
                 icon: Icon::Phone,
                 color: palette::GREEN,
@@ -2787,36 +2567,13 @@ impl SelfTest {
                 inline: None,
                 reveal: None,
             }),
-            Scene::OyenzaMoneyOut => Some(Notice {
-                icon: Icon::MoneyOut,
-                color: palette::BLUE,
-                title: "Money out · BCA".into(),
-                title_dim: String::new(),
-                subtitle: "Amount and payee hidden".into(),
-                until,
-                action: Some(NoticeAction::OpenPage(PageKind::Oyenza)),
-                inline: Some(InlineAction::ShowAmount),
-                reveal: Some("Rp 89.000 · Tokopedia".into()),
-            }),
             Scene::MessageNotice | Scene::MessageHidden => {
                 let choices = NotificationSettings { text: scene == Scene::MessageNotice, ..Default::default() };
                 crate::pages::notifications::message_notice(&sample_message(), &choices, st.accent, now).map(|n| Notice { until, ..n })
             }
-            Scene::OyenzaBill => Some(Notice {
-                icon: Icon::Calendar,
-                color: palette::ORANGE,
-                title: "Spotify renews tomorrow".into(),
-                title_dim: String::new(),
-                subtitle: "Amount hidden".into(),
-                until,
-                action: Some(NoticeAction::OpenPage(PageKind::Oyenza)),
-                inline: Some(InlineAction::ShowAmount),
-                reveal: Some("Rp 54.990".into()),
-            }),
             Scene::AiNotice | Scene::AiNoticeOut => ai_alert(st, scene == Scene::AiNoticeOut).map(|a| crate::state::usage_notice(&a, st.accent, until)),
             _ => None,
         };
-        st.oyenza = if scene.oyenza() { fake_oyenza(st, scene, now) } else { OyenzaState::default() };
         // Add-ons: what the page shows (settings stay as they are, so the worker downloads nothing).
         let addon = match scene {
             Scene::AddonsDownloading => AddonStatus::Downloading { done: 1_300_000, total: DOWNLOADER.size() },
@@ -2841,21 +2598,13 @@ impl SelfTest {
         clock::hold_local(None);
         // The Downloader: offered in its own scenes, and on there (its tools
         // in place, so the tab shows) except on the Add-ons page, whose row
-        // shows it off; signed out (`AddonsPro`) its row says what it is.
         // Its setting stays as it is; the Add-ons scenes show each state of its download.
         st.downloader_offered = scene.downloader();
         let tab = scene.downloader() && scene != Scene::AddonsDownloader;
         st.addons.insert(DOWNLOADER.id, if scene.addon_state() { addon } else if tab { AddonStatus::Ready } else { AddonStatus::Off });
         seed_downloads(st, scene);
         seed_notifications(st, scene);
-        st.ui.addon_about = matches!(scene, Scene::AddonsAbout | Scene::AddonsAboutSignedIn).then_some(poni_core::addons::AI_USAGE.id);
-        if scene.pro() {
-            st.oyenza.link = OyenzaLink::Connected { account: "a•••@example.com".into() };
-            // A voucher's Pro, with its last day, on the Add-ons page that shows it.
-            st.set_pro(true, (scene == Scene::AddonsProUntil).then(|| "2027-01-03T10:15:00.000Z".to_string()));
-        }
-        // Oyen in the Oyenza tab long since arrived: at rest in every picture.
-        st.ui.oyen_tab = Some((crate::oyen::TabMove::Arrive, f64::NEG_INFINITY));
+        st.settings.set_addon(poni_core::addons::AI_USAGE.id, scene.ai_on());
         // The Script page: empty, or partway through the sample script.
         st.script = poni_core::script::Reader::default();
         if matches!(scene, Scene::ScriptReading | Scene::ScriptRecorder) {
@@ -3377,10 +3126,9 @@ impl SelfTest {
             checks.push(check("recording-hidden-from-capture", hidden == can || (wine && !hidden), format!("display affinity: {}, Windows build {build:?}", if hidden { "left out of capture" } else { "in capture" })));
         }
         if scene.downloader() {
-            // The Downloads tab shows once the Downloader is on, not while
-            // it's off, nor without Pro with its tools in place.
+            // The Downloads tab shows once the Downloader is on, not while it's off.
             let shown = pages::tabs(&app.st).contains(&PageKind::Downloads);
-            let want = !matches!(scene, Scene::AddonsDownloader | Scene::AddonsPro);
+            let want = scene != Scene::AddonsDownloader;
             checks.push(check("downloads-tab", shown == want, format!("Downloads tab shown: {shown}, want {want}")));
         }
 

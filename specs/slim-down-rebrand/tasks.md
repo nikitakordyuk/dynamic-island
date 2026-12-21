@@ -35,7 +35,7 @@ commit on `slim-down-rebrand`.
   - Covers: R1 · Verify: build + tests
 - [x] **10. Remove Today**
   - Covers: R1 · Verify: build + tests
-- [ ] **11. Remove the Oyenza account, Studio Pro and inference connect; AI tab and Downloader free**
+- [x] **11. Remove the Oyenza account, Studio Pro and inference connect; AI tab and Downloader free**
   - Covers: R1, R3, R7 · Verify: build + tests; AI tab shows Claude limits without sign-in
 - [ ] **12. Remove the paired phone drop (drop.oyenza.com)**
   - Covers: R3, R5 · Verify: build + tests; LAN phone drop works
@@ -92,3 +92,12 @@ commit on `slim-down-rebrand`.
   sampler (`services/sysstats.rs`, only Today's tiles used it) removed, with `Command::{BlurText,OpenSystem,WantStats}`.
   The header now always shows the date. Self-test scenes that started on Today start on Focus. Tests: poni 290,
   poni-core 430.
+- Task 11: the Oyenza account (`poni_core::oyenza`, `services/oyenza.rs`, `pages/oyenza.rs`, the tray's Oyenza menu,
+  the Settings page's sign-in row, money and bill notices), Studio Pro (`Addon::pro`, `AppState::{studio_pro, set_pro,
+  await_pro, pro_line}`, the add-on worker's Pro gate, the Add-ons page's Pro sheet) and Oyenza Inference
+  (`studio_usage::oyenza`, `ProviderId::Oyenza`, the AI tab's connect flow, the "keep going" nudge) removed.
+  AI usage is now an ordinary add-on, off until switched on (`Settings::ai_usage_on()`); the Downloader needs only
+  its switch. `offset_minutes` moved to `poni_core::datetime`; the held-notice slot and its times moved to
+  `state.rs`. The Settings page's top row now shows the app's icon, name and version (`version::APP_NAME`).
+  The Downloader still fetches ffmpeg.exe and NOTICE.txt from the author's GitHub pre-release (GitHub, not an
+  Oyenza host). Tests: poni 283, poni-core 409, usage 192.

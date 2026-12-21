@@ -47,29 +47,6 @@ pub enum PairCmd {
     Remove(String),
 }
 
-/// Requests for the Oyenza worker (`services::oyenza`).
-#[derive(Clone, Debug, PartialEq)]
-pub enum OyenzaCmd {
-    /// Ask for a sign-in code to show.
-    SignIn,
-    /// Stop waiting for the code's approval.
-    Cancel,
-    /// Sign this PC out (and tell the server).
-    Disconnect,
-    /// Save a spend typed in the island.
-    Note(String),
-    /// Take back a spend just saved (its id).
-    Undo(String),
-    /// The Oyenza tab opened: today's money and the bills, now.
-    Refresh,
-    /// A Pro add-on's page, or Add-ons, opened: whether the account has
-    /// Studio Pro, now (unless just asked).
-    CheckPro,
-    /// The account's page was opened from here: for a while the next looks
-    /// at Pro come closer together (`oyenza::PRO_BACK_GAP_S`), so Pro shows
-    /// soon after a voucher was used there.
-    AccountOpened,
-}
 
 /// Requests for Notifications (`services::notifications`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,12 +71,6 @@ pub enum UsageCmd {
     SetKey { secret: &'static str, key: String },
     /// Forget a typed key.
     ClearKey(&'static str),
-    /// Connect inference.oyenza.com: ask for a code to show.
-    Connect,
-    /// Stop waiting for the code's approval.
-    CancelConnect,
-    /// Disconnect inference.oyenza.com (its key stops working there too).
-    Disconnect,
     /// Start a service's own sign-in on this computer (Claude Code's
     /// `claude auth login`, or the Claude app): `studio_usage::claude::sign_in`.
     SignIn(ProviderId),
@@ -117,9 +88,6 @@ impl std::fmt::Debug for UsageCmd {
             UsageCmd::Refresh => f.write_str("Refresh"),
             UsageCmd::SetKey { secret, .. } => write!(f, "SetKey({secret})"),
             UsageCmd::ClearKey(secret) => write!(f, "ClearKey({secret})"),
-            UsageCmd::Connect => f.write_str("Connect"),
-            UsageCmd::CancelConnect => f.write_str("CancelConnect"),
-            UsageCmd::Disconnect => f.write_str("Disconnect"),
             UsageCmd::SignIn(id) => write!(f, "SignIn({})", id.key()),
             UsageCmd::Hide(id) => write!(f, "Hide({})", id.key()),
             UsageCmd::Show(id) => write!(f, "Show({})", id.key()),
@@ -167,10 +135,6 @@ pub enum Command {
     Play(Sound),
     /// Open a URL in the default browser.
     OpenUrl(String),
-    /// Open the account's page in the browser (`oyenza::ACCOUNT_PAGE`: its
-    /// plans, and where a voucher is used), and ask about Pro again as the
-    /// person comes back.
-    OpenAccount,
     /// Start with Windows on or off (the Settings page's switch).
     SetAutostart(bool),
     /// Request an app's icon for the System page (arrives in `AppState::app_icons`).
@@ -182,7 +146,6 @@ pub enum Command {
     AllowFps,
     Phone(PhoneCmd),
     Pair(PairCmd),
-    Oyenza(OyenzaCmd),
     /// Notifications.
     Notify(NotifyCmd),
     Usage(UsageCmd),

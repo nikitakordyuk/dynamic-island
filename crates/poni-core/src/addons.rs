@@ -77,9 +77,6 @@ pub struct Addon {
     /// The release that holds this version of the files.
     pub tag: &'static str,
     pub files: &'static [AddonFile],
-    /// Part of Oyenza Studio Pro: it works only for an Oyenza account the
-    /// server says has Pro (`GET /island/pro`; `AppState::pro`).
-    pub pro: bool,
 }
 
 impl Addon {
@@ -126,7 +123,6 @@ pub const SCRIPT_READER: Addon = Addon {
     mac_blurb: Some("A teleprompter under your webcam."),
     tag: "",
     files: &[],
-    pro: false,
 };
 
 /// System: the System page (the processor, graphics, memory, drives,
@@ -144,7 +140,6 @@ pub const SYSTEM: Addon = Addon {
     mac_blurb: None,
     tag: "",
     files: &[],
-    pro: false,
 };
 
 /// Screen recorder: the Record page and the recording pill, the face of
@@ -160,7 +155,6 @@ pub const SCREEN_RECORDER: Addon = Addon {
     mac_blurb: None,
     tag: "",
     files: &[],
-    pro: false,
 };
 
 /// Downloader: the Downloads page, which saves the video or sound of a link
@@ -197,7 +191,6 @@ pub const DOWNLOADER: Addon = Addon {
         AddonFile { name: "ffmpeg.exe", size: 2_298_880, sha256: "8a42638bc2c9bed20670a3e89ccb7117345a941e245d8151aa60066cac0b3993", url: None },
         AddonFile { name: "NOTICE.txt", size: 32_624, sha256: "01fb0f44904d1f4789a5bc048fc1b2c29d1a36c25d91469632af03d2402331a0", url: None },
     ],
-    pro: true,
 };
 
 /// The Downloader's tools, as this app saves them in the add-on's folder.
@@ -212,11 +205,9 @@ pub fn is_downloader_tool(name: &str) -> bool {
 }
 
 /// AI usage: the AI tab (`studio_usage`), what's left of each AI plan on this
-/// computer and when it resets. A tab for everyone up to 0.2.25; part of
-/// Studio Pro in the versions after it. Its code is in the app, so there is
-/// nothing to download. Without Pro there is no AI tab or Settings section,
-/// and nothing is read. With Pro it's on until switched off
-/// ([`Settings::ai_usage_on`]).
+/// computer and when it resets. Its code is in the app, so there is nothing
+/// to download. Off until switched on: no AI tab or Settings section, and
+/// nothing is read ([`Settings::ai_usage_on`]).
 pub const AI_USAGE: Addon = Addon {
     id: "ai",
     title: "AI usage",
@@ -224,7 +215,6 @@ pub const AI_USAGE: Addon = Addon {
     mac_blurb: None,
     tag: "",
     files: &[],
-    pro: true,
 };
 
 /// Every add-on, in the order the Add-ons page lists them.
@@ -298,7 +288,6 @@ mod tests {
             AddonFile { name: "data.bin", size: 958_382, sha256: "abababababababababababababababababababababababababababababababab", url: None },
             AddonFile { name: "NOTICE.txt", size: 971, sha256: "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd", url: None },
         ],
-        pro: false,
     };
 
 
@@ -311,24 +300,18 @@ mod tests {
         assert_eq!(Addon::find("script"), Some(&SCRIPT_READER));
     }
 
-    #[test]
-    fn pro_is_ai_usage_and_the_downloader() {
-        let pro: Vec<&str> = ALL.iter().filter(|a| a.pro).map(|a| a.id).collect();
-        assert_eq!(pro, vec!["ai", "downloader"]);
-    }
 
 
     #[test]
-    fn ai_usage_comes_with_pro_until_switched_off() {
+    fn ai_usage_is_off_until_switched_on() {
         assert!(!AI_USAGE.downloads() && AI_USAGE.size() == 0);
         assert_eq!(Status::Off.line(&AI_USAGE, false), "Track your AI usage.");
         let mut s = Settings::default();
-        assert!(!s.ai_usage_on(false), "no Pro: no AI tab");
-        assert!(s.ai_usage_on(true), "Pro is the switch");
-        s.set_addon(AI_USAGE.id, false);
-        assert!(!s.ai_usage_on(true), "switched off by hand: stays off");
+        assert!(!s.ai_usage_on(), "no AI tab until switched on");
         s.set_addon(AI_USAGE.id, true);
-        assert!(s.ai_usage_on(true) && !s.ai_usage_on(false));
+        assert!(s.ai_usage_on());
+        s.set_addon(AI_USAGE.id, false);
+        assert!(!s.ai_usage_on());
     }
 
     #[test]
@@ -437,7 +420,6 @@ mod tests {
                 AddonFile { name: "tool.exe", size: 2_151_363, sha256: "2aeabf0092c3262d6b2609824418f7dd7ed1f1df939f73b2b15645230cac0d77", url: None },
                 AddonFile { name: "NOTICE.txt", size: 0, sha256: "", url: None },
             ],
-            pro: false,
         };
         let tool = SOON.files[0];
         assert!(tool.pinned() && !SOON.files[1].pinned() && !SOON.pinned());
@@ -504,7 +486,6 @@ mod tests {
             mac_blurb: None,
             tag: "addon-big-1",
             files: &[AddonFile { name: "big.exe", size: 30_100_000, sha256: "f5389d3698ecde4ef06f4e6b1ce0294fe9ac1396228c8990b8d3416d6d177a7d", url: None }],
-            pro: false,
         };
         assert_eq!(fmt_bytes(BIG.size()), "30 MB", "its size on the page while it's off");
         assert_eq!(Status::Downloading { done: 12_345_678, total: BIG.size() }.line(&BIG, false), "Downloading · 12 MB of 30 MB");

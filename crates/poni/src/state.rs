@@ -11,7 +11,6 @@ use poni_core::addons::Status as AddonStatus;
 use poni_core::datetime::LocalDateTime;
 use poni_core::geom::{palette, Color};
 use poni_core::lrc::Lyrics;
-use poni_core::oyenza::{Activity, Bill, DayPick, Saved, Seen};
 use poni_core::phonedrop::QrMatrix;
 use poni_core::pomodoro::Pomodoro;
 use poni_core::recorder::Phase as RecPhase;
@@ -282,10 +281,6 @@ pub struct PageUiState {
     pub peek_until: f64,
     /// Header tab under the pointer and since when (for hover labels).
     pub tab_hover: Option<(usize, f64)>,
-    /// Oyen in the Oyenza tab: his last move of his own and when it started
-    /// (`oyen::tab`). None while the island is closed: the next opening is
-    /// his arrival.
-    pub oyen_tab: Option<(crate::oyen::TabMove, f64)>,
     /// The module the System page shows under its strip.
     pub system_module: poni_core::sysmon::Module,
     /// The last System reading had a GPU (keeps its chip while the next one is on its way).
@@ -307,8 +302,6 @@ pub struct PageUiState {
     pub downloads: crate::pages::downloads::DownloadsUi,
     /// The AI tab's own state while it shows (`pages::usage`).
     pub usage: crate::pages::usage::UsageUi,
-    /// The Pro add-on whose "what it does" page shows on the Add-ons page.
-    pub addon_about: Option<&'static str>,
 }
 
 /// Whether Windows lets Oyenza Studio read a game's frames. Its event tracing
@@ -349,64 +342,10 @@ pub struct GameState {
     pub access: FpsAccess,
 }
 
-/// Oyenza sign-in, as the island sees it.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub enum OyenzaLink {
-    #[default]
-    Off,
-    /// A code on screen, waiting for approval in oyenza.app, until mono time `until`.
-    Connecting { code: String, url: String, until: f64 },
-    Connected { account: String },
-}
-
-/// What the Oyenza tab and its notices show (`pages::oyenza`). Oyen's moods never read any of it: money
-/// never makes him happier or a bill sadder.
-#[derive(Clone, Debug, Default)]
-pub struct OyenzaState {
-    pub link: OyenzaLink,
-    /// The last 7 days of transactions (asked while the page is open).
-    pub activity: Option<Activity>,
-    /// When each row was first seen, so what lands while you look glows.
-    pub seen: Seen,
-    /// The day the page shows (Today when it opens).
-    pub day: DayPick,
-    /// How far that day's list is scrolled (DIPs).
-    pub scroll: f32,
-    pub bills: Vec<Bill>,
-    /// The server's today for `bills` (YYYY-MM-DD).
-    pub bills_today: String,
-    /// Unix time of Oyenza's last answer ("Updated 13:49").
-    pub updated_unix: Option<i64>,
-    /// The spend being typed.
-    pub input: String,
-    /// A note is on its way to the server.
-    pub saving: bool,
-    /// What was just saved, with Undo until mono time `.1`.
-    pub saved: Option<(Vec<Saved>, f64)>,
-    /// Why the last note wasn't saved (until the text changes).
-    pub error: Option<String>,
-    /// A short line ("Taken back") until mono time `.1`.
-    pub flash: Option<(String, f64)>,
-    /// "Show amounts" in the tab, until the island closes.
-    pub reveal: bool,
-    /// A notice that came while a full-screen app hid the island, and when.
-    pub held: Option<(Notice, f64)>,
-    /// Arrivals already shown as a notice (`oyenza::unseen`), so none repeats.
-    pub shown: Vec<String>,
-    /// Pinned before a sign-in code pinned the island open.
-    pub pinned_before: Option<bool>,
-    /// Whether the account has Studio Pro, as the server last said (None:
-    /// not asked yet). Signing out forgets it with the rest.
-    pub pro: Option<bool>,
-    /// When that Pro ends, as the server's instant (`oyenza::ProAnswer`).
-    /// None: no end date, or no Pro.
-    pub pro_until: Option<String>,
-    /// The account's page was opened from here (`Command::OpenAccount`):
-    /// until this mono time, or until Pro comes, the island asks about Pro
-    /// again as the person comes back to it (`AppState::pro_awaited`).
-    pub pro_awaited: Option<f64>,
-}
-
+/// How long a notice stays (seconds).
+pub const NOTICE_S: f64 = 8.0;
+/// A notice held back by a full-screen app still shows within this time.
+pub const HELD_MAX_S: f64 = 30.0 * 60.0;
 
 /// What Oyenza Studio Recorder last said about its recording
 /// (`poni_core::recorder::Message::State`).
@@ -434,8 +373,6 @@ pub struct RecView {
 pub struct UsageState {
     /// Each service's last reading.
     pub readings: BTreeMap<ProviderId, Reading>,
-    /// inference.oyenza.com's balance and spend, once connected.
-    pub inference: InferenceLink,
     /// The secret names (`usage::KeyAsk::secret`) that hold a typed key.
     pub keys: BTreeSet<&'static str>,
     /// A refresh is under way.
@@ -455,23 +392,6 @@ pub struct Reading {
     pub trouble: Option<Trouble>,
     /// When the latest refresh ended, unix seconds.
     pub checked_at: i64,
-}
-
-/// inference.oyenza.com on the AI tab: connected by a code the person
-/// approves in its dashboard, after which Studio holds a read-only key.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub enum InferenceLink {
-    #[default]
-    Off,
-    /// Asking for a code.
-    Starting,
-    /// A code on screen, waiting for approval at `url`, until unix `expires_at`.
-    Code { code: String, url: String, expires_at: i64 },
-    /// Connected: its balance and spend are read.
-    On { account: String },
-    /// Connecting didn't work (why, in a few words).
-    #[allow(dead_code)] // until the AI tab's worker lands: it says why connecting stopped
-    Failed(String),
 }
 
 impl UsageState {
@@ -499,7 +419,6 @@ impl UsageState {
                 r.checked_at = at;
             }
             UsageEvent::Keys(keys) => self.keys = keys,
-            UsageEvent::Link(link) => self.inference = link,
             UsageEvent::Refreshing(on) => self.refreshing = on,
             UsageEvent::Alerts(_) => {}
         }
@@ -521,35 +440,11 @@ pub fn usage_notice(a: &Alert, accent: Color, until: f64) -> Notice {
         color,
         title: a.title.clone(),
         title_dim: String::new(),
-        subtitle: usage_line(&a.subtitle, a.nudge.as_deref()),
+        subtitle: a.subtitle.clone(),
         until,
         action: Some(NoticeAction::OpenPage(PageKind::Ai)),
         inline: None,
         reveal: None,
-    }
-}
-
-/// How wide a notice's second line may be, by the Pill's guess: Classic's
-/// room for its words (372 - 58 - 22 = 292 DIP; Pill's is wider) less a
-/// little for system fonts wider than the guess.
-const NOTICE_LINE_W: f32 = 280.0;
-
-/// A notice has two lines, so a plan that ran out while Oyenza Inference is
-/// connected puts the nudge after the reset time ("Resets 14:20 · Keep going
-/// on Oyenza Inference") while both fit, else the nudge alone: the AI tab,
-/// a click away, has the reset time.
-fn usage_line(subtitle: &str, nudge: Option<&str>) -> String {
-    match nudge.map(str::trim).filter(|n| !n.is_empty()) {
-        None => subtitle.to_string(),
-        Some(n) if subtitle.trim().is_empty() => n.to_string(),
-        Some(n) => {
-            let both = format!("{} \u{b7} {n}", subtitle.trim());
-            if crate::pill::notice::guess(&both, crate::gfx::ts::FOOTNOTE) <= NOTICE_LINE_W {
-                both
-            } else {
-                n.to_string()
-            }
-        }
     }
 }
 
@@ -595,7 +490,9 @@ pub struct AppState {
     pub paired: Vec<PairedPhone>,
     /// Whether the meeting server answers (None = not asked yet: no pairs).
     pub pair_server: Option<bool>,
-    pub oyenza: OyenzaState,
+    /// A notice that came while a full-screen app hid the island, and when
+    /// ([`AppState::show_or_hold`]).
+    pub held_notice: Option<(Notice, f64)>,
     /// Where each add-on stands, by id (every one in `poni_core::addons::ALL`).
     pub addons: BTreeMap<&'static str, AddonStatus>,
     /// The Script page's reading (its script and pace are in `store.script`).
@@ -682,7 +579,7 @@ impl AppState {
             phone: None,
             paired: Vec::new(),
             pair_server: None,
-            oyenza: OyenzaState::default(),
+            held_notice: None,
             addons: BTreeMap::new(),
             script: poni_core::script::Reader::default(),
             script_note: None,
@@ -774,10 +671,9 @@ impl AppState {
 
 
 
-    /// The Downloader add-on is on, with its tools in place, for an account
-    /// with Studio Pro: the Downloads tab shows.
+    /// The Downloader add-on is on, with its tools in place: the Downloads tab shows.
     pub fn downloader_on(&self) -> bool {
-        self.downloader_offered && self.studio_pro() == Some(true) && self.addon(poni_core::addons::DOWNLOADER.id) == AddonStatus::Ready
+        self.downloader_offered && self.addon(poni_core::addons::DOWNLOADER.id) == AddonStatus::Ready
     }
 
     /// Notifications is on: its tab shows, and new notifications from the
@@ -795,56 +691,15 @@ impl AppState {
     }
 
 
-    /// AI usage is on: the AI tab shows and its readers may run. It takes an
-    /// account the server says has Studio Pro.
+    /// AI usage is on: the AI tab shows and its readers may run.
     pub fn ai_usage_on(&self) -> bool {
-        self.settings.ai_usage_on(self.studio_pro() == Some(true))
+        self.settings.ai_usage_on()
     }
 
-    /// The signed-in account has Studio Pro, as the server last said.
-    pub fn studio_pro(&self) -> Option<bool> {
-        match self.oyenza.link {
-            OyenzaLink::Connected { .. } => self.oyenza.pro,
-            _ => Some(false),
-        }
-    }
 
-    /// The server's word on Studio Pro came in: whether the account has it
-    /// and when it ends. With Pro there is nothing left to wait for.
-    pub fn set_pro(&mut self, pro: bool, until: Option<String>) {
-        self.oyenza.pro = Some(pro);
-        self.oyenza.pro_until = until.filter(|_| pro);
-        if pro {
-            self.oyenza.pro_awaited = None;
-        }
-    }
 
-    /// The account's page was just opened from here, where a voucher turns
-    /// Pro on: for a while the island asks about Pro again as the person
-    /// comes back to it ([`Self::pro_awaited`]).
-    pub fn await_pro(&mut self) {
-        self.oyenza.pro_awaited = Some(self.now + poni_core::oyenza::PRO_BACK_FOR_S as f64);
-    }
 
-    /// The person went to their account page a while ago and Pro hasn't
-    /// come: the pointer back on the island, or the Settings window in
-    /// front again, asks the server once more. Signed out there is nobody
-    /// to ask about; signing in asks by itself.
-    pub fn pro_awaited(&self) -> bool {
-        self.oyenza.pro_awaited.is_some_and(|until| self.now < until) && matches!(self.oyenza.link, OyenzaLink::Connected { .. }) && self.oyenza.pro != Some(true)
-    }
 
-    /// With Studio Pro, what the Add-ons page says of it: "Pro until 3 Jan
-    /// 2027" where the server gave an end (the day in this computer's
-    /// zone), "Studio Pro" where there is none.
-    pub fn pro_line(&self) -> Option<String> {
-        if self.studio_pro() != Some(true) {
-            return None;
-        }
-        let offset = poni_core::oyenza::offset_minutes(&self.local, self.unix);
-        let day = self.oyenza.pro_until.as_deref().and_then(|t| poni_core::oyenza::pro_until_day(t, offset));
-        Some(day.map_or_else(|| "Studio Pro".to_string(), |d| format!("Pro until {d}")))
-    }
 
 
 
@@ -853,14 +708,13 @@ impl AppState {
 
 
     /// Show `n` now or, while a full-screen app hides the island (`hidden`), keep
-    /// it for when the island is back, the way money notices wait
-    /// (`OyenzaState::held`, shown then if no older than `HELD_MAX_S`). One
-    /// notice waits at a time, and a money or bill notice already waiting stays.
+    /// it for when the island is back (`held_notice`, shown then if no older
+    /// than `HELD_MAX_S`). One notice waits at a time, and one already waiting stays.
     pub fn show_or_hold(&mut self, n: Notice, hidden: bool) {
         if !hidden {
             self.notice = Some(n);
-        } else if self.oyenza.held.as_ref().is_none_or(|(_, at)| self.now - at > poni_core::oyenza::HELD_MAX_S) {
-            self.oyenza.held = Some((n, self.now));
+        } else if self.held_notice.as_ref().is_none_or(|(_, at)| self.now - at > HELD_MAX_S) {
+            self.held_notice = Some((n, self.now));
         }
     }
 
@@ -897,12 +751,12 @@ impl AppState {
             self.usage.waiting.clear();
             return false;
         }
-        self.usage.waiting.retain(|(a, at)| now - at <= poni_core::oyenza::HELD_MAX_S && !u.hidden.iter().any(|k| k == a.provider.key()));
+        self.usage.waiting.retain(|(a, at)| now - at <= HELD_MAX_S && !u.hidden.iter().any(|k| k == a.provider.key()));
         if !free || self.notice.is_some() || self.usage.waiting.is_empty() {
             return false;
         }
         let (a, _) = self.usage.waiting.remove(0);
-        self.notice = Some(usage_notice(&a, self.accent, now + poni_core::oyenza::NOTICE_S));
+        self.notice = Some(usage_notice(&a, self.accent, now + NOTICE_S));
         true
     }
 
@@ -915,15 +769,12 @@ impl AppState {
 
     /// What the AI tab's notices go by, for its worker (`alerts::changes`):
     /// that line, and the app's clock for the reset times ("Resets 14:20" or
-    /// "2:20 PM", local). A plan that runs out mentions Oyenza Inference only
-    /// while it is connected and its key works.
+    /// "2:20 PM", local).
     pub fn usage_alert_cfg(&self) -> AlertCfg {
-        let refused = self.usage.readings.get(&ProviderId::Oyenza).is_some_and(|r| matches!(r.trouble, Some(Trouble::Refused | Trouble::Disabled)));
         AlertCfg {
             near: f32::from(self.usage_near_pct()) / 100.0,
-            offset_min: poni_core::oyenza::offset_minutes(&self.local, self.unix),
+            offset_min: poni_core::datetime::offset_minutes(&self.local, self.unix),
             use_24h: self.settings.use_24h,
-            inference: matches!(self.usage.inference, InferenceLink::On { .. }) && !refused,
             ..AlertCfg::default()
         }
     }
@@ -1026,17 +877,17 @@ mod tests {
             inline: None,
             reveal: None,
         };
-        let held = |st: &AppState| st.oyenza.held.as_ref().map(|(n, at)| (n.title.clone(), *at));
+        let held = |st: &AppState| st.held_notice.as_ref().map(|(n, at)| (n.title.clone(), *at));
         // Hidden: it waits for the island instead of expiring unseen.
         st.show_or_hold(notice("goal"), true);
         assert!(st.notice.is_none());
         assert_eq!(held(&st), Some(("goal".into(), 100.0)));
-        // A money notice already waiting stays...
-        st.oyenza.held = Some((notice("money"), 100.0));
+        // One already waiting stays...
+        st.held_notice = Some((notice("money"), 100.0));
         st.show_or_hold(notice("goal"), true);
         assert_eq!(held(&st), Some(("money".into(), 100.0)));
         // ...unless it's too old to show any more.
-        st.now = 100.0 + poni_core::oyenza::HELD_MAX_S + 1.0;
+        st.now = 100.0 + HELD_MAX_S + 1.0;
         st.show_or_hold(notice("goal"), true);
         assert_eq!(held(&st).map(|h| h.0), Some("goal".into()));
         // The island on screen: it shows at once.
@@ -1057,8 +908,6 @@ mod tests {
         // The next good one clears the trouble.
         u.apply(UsageEvent::Reading { id: ProviderId::Codex, outcome: Ok(snap.clone()), at: 340 });
         assert_eq!(u.readings[&ProviderId::Codex].trouble, None);
-        u.apply(UsageEvent::Link(InferenceLink::On { account: "a•••@example.com".into() }));
-        assert_eq!(u.inference, InferenceLink::On { account: "a•••@example.com".into() });
         // Troubles that pass keep the numbers; the way in taken away drops them.
         let keeps = [
             Trouble::Offline,
@@ -1084,7 +933,7 @@ mod tests {
     }
 
     fn alert(provider: ProviderId, kind: AlertKind, title: &str) -> Alert {
-        Alert { provider, kind, title: title.into(), subtitle: "Resets 14:20".into(), nudge: None }
+        Alert { provider, kind, title: title.into(), subtitle: "Resets 14:20".into() }
     }
 
     /// The titles of the AI notices as they go up, the island free throughout.
@@ -1125,18 +974,18 @@ mod tests {
         assert!(!st.show_usage_notice(false, false));
         assert!(st.notice.is_none());
         // ...and for another notice to leave.
-        st.notify(Icon::Check, palette::GREEN, "Connected to Oyenza", "as a•••@example.com", 6.0, None);
+        st.notify(Icon::Check, palette::GREEN, "Saved to Downloads", "clip.mp4", 6.0, None);
         assert!(!st.show_usage_notice(true, false));
-        assert_eq!(st.notice.as_ref().map(|n| n.title.as_str()), Some("Connected to Oyenza"));
+        assert_eq!(st.notice.as_ref().map(|n| n.title.as_str()), Some("Saved to Downloads"));
         st.notice = None;
         st.now = 130.0;
         assert!(st.show_usage_notice(true, false));
         let n = st.notice.take().unwrap();
-        assert_eq!((n.title.as_str(), n.subtitle.as_str(), n.until), ("Codex: 80% of 5-hour", "Resets 14:20", 130.0 + poni_core::oyenza::NOTICE_S));
+        assert_eq!((n.title.as_str(), n.subtitle.as_str(), n.until), ("Codex: 80% of 5-hour", "Resets 14:20", 130.0 + NOTICE_S));
         assert_eq!((n.action, n.inline), (Some(NoticeAction::OpenPage(PageKind::Ai)), None));
         // Too old once the island is free: dropped.
         st.hold_usage_alerts(vec![codex()]);
-        st.now += poni_core::oyenza::HELD_MAX_S + 1.0;
+        st.now += HELD_MAX_S + 1.0;
         assert!(shown(&mut st).is_empty());
         assert!(st.usage.waiting.is_empty());
         // A service hidden since: dropped.
@@ -1155,7 +1004,7 @@ mod tests {
     }
 
     #[test]
-    fn an_ai_notice_says_what_ran_out_and_where_to_keep_going() {
+    fn an_ai_notice_says_what_ran_out() {
         let accent = palette::PURPLE;
         // The service's own mark.
         assert_eq!(usage_notice(&alert(ProviderId::Claude, AlertKind::Out, "t"), accent, 0.0).icon, Icon::Claude);
@@ -1164,19 +1013,8 @@ mod tests {
             [color(AlertKind::Near(90)), color(AlertKind::Out), color(AlertKind::Low), color(AlertKind::Back)],
             [accent, palette::ORANGE, palette::ORANGE, palette::GREEN]
         );
-        // Out with Oyenza Inference connected: the nudge follows the reset time while both fit...
         let mut a = alert(ProviderId::Claude, AlertKind::Out, "Claude Code: 5-hour used up");
-        a.nudge = Some("Keep going on Oyenza Inference".into());
-        assert_eq!(usage_notice(&a, accent, 0.0).subtitle, "Resets 14:20 \u{b7} Keep going on Oyenza Inference");
-        a.subtitle = "Resets 2:20 PM".into();
-        assert_eq!(usage_notice(&a, accent, 0.0).subtitle, "Resets 2:20 PM \u{b7} Keep going on Oyenza Inference");
-        // ...else it stands alone (the AI tab has the reset time).
-        for long in ["Resets 10:20 AM", "Resets Thu 09:00", "Resets Tue 3 Nov", "None left for now", "Premium requests \u{b7} resets Tue 1 Dec"] {
-            a.subtitle = long.into();
-            assert_eq!(usage_notice(&a, accent, 0.0).subtitle, "Keep going on Oyenza Inference", "{long}");
-        }
-        // Without a nudge the alert's own line stays as it is.
-        a.nudge = None;
+        a.subtitle = "Premium requests \u{b7} resets Tue 1 Dec".into();
         assert_eq!(usage_notice(&a, accent, 0.0).subtitle, "Premium requests \u{b7} resets Tue 1 Dec");
     }
 
@@ -1194,78 +1032,19 @@ mod tests {
         st.settings.use_24h = false;
         st.settings.usage.near_pct = 80;
         let cfg = st.usage_alert_cfg();
-        assert_eq!((cfg.offset_min, cfg.use_24h, cfg.inference, cfg.floor_usd), (420, false, false, alerts::AlertCfg::default().floor_usd));
-        st.usage.inference = InferenceLink::On { account: "a•••@example.com".into() };
-        assert!(st.usage_alert_cfg().inference);
+        assert_eq!((cfg.offset_min, cfg.use_24h, cfg.floor_usd), (420, false, alerts::AlertCfg::default().floor_usd));
         // What the worker's alerts then say, as the island shows it.
         let five = |used| Window::new(WindowKind::Session, "5-hour", used).resets(Some(st.unix + 2 * 3600 + 20 * 60)).length(Some(18_000));
         let read = |used| Snapshot { windows: vec![five(used)], ..Snapshot::new(ProviderId::Claude, st.unix, Source::Online) };
         let said = alerts::changes(Some(&read(0.7)), &read(1.0), st.unix, &st.usage_alert_cfg());
         let n = usage_notice(&said[0], st.accent, 0.0);
         assert_eq!((n.title.as_str(), n.color), ("Claude Code: 5-hour used up", palette::ORANGE));
-        assert!(n.subtitle.starts_with("Resets 2:20 PM \u{b7} "), "{}", n.subtitle);
+        assert_eq!(n.subtitle, "Resets 2:20 PM");
         // ...and one getting close (the self-test's `ai-notice` reads the same way).
         let said = alerts::changes(Some(&read(0.7)), &read(0.9), st.unix, &st.usage_alert_cfg());
         let n = usage_notice(&said[0], st.accent, 0.0);
         assert_eq!((n.title.as_str(), n.subtitle.as_str(), n.color), ("Claude Code: 90% of 5-hour", "Resets 2:20 PM", st.accent));
-        // A refused or switched-off inference key: no nudge to a dead end.
-        for t in [Trouble::Refused, Trouble::Disabled] {
-            st.usage.readings.insert(ProviderId::Oyenza, Reading { snapshot: None, trouble: Some(t), checked_at: st.unix });
-            assert!(!st.usage_alert_cfg().inference);
-        }
     }
 
-    #[test]
-    fn pro_is_asked_about_again_only_after_the_account_page_was_opened() {
-        let mut st = AppState::new(Settings::default(), Store::default());
-        st.now = 100.0;
-        st.oyenza.link = OyenzaLink::Connected { account: "a\u{2022}\u{2022}\u{2022}@example.com".into() };
-        st.set_pro(false, None);
-        assert!(!st.pro_awaited(), "nobody went to the account's page: nothing more is asked");
-        // "Have a voucher?" opened it: the pointer back on the island asks again.
-        st.await_pro();
-        assert!(st.pro_awaited());
-        // The server still says no (they aren't done there yet): it keeps asking, for half an hour.
-        st.set_pro(false, None);
-        assert!(st.pro_awaited());
-        st.now += poni_core::oyenza::PRO_BACK_FOR_S as f64 - 1.0;
-        assert!(st.pro_awaited());
-        st.now += 2.0;
-        assert!(!st.pro_awaited(), "long since: the island rests again");
-        // Pro came, with its last day: nothing is left to wait for.
-        st.await_pro();
-        st.set_pro(true, Some("2027-01-03T10:15:00.000Z".into()));
-        assert!(!st.pro_awaited());
-        assert_eq!((st.oyenza.pro, st.oyenza.pro_awaited), (Some(true), None));
-        assert_eq!(st.oyenza.pro_until.as_deref(), Some("2027-01-03T10:15:00.000Z"));
-        // Pro ended: its last day goes with it.
-        st.set_pro(false, Some("2027-01-03T10:15:00.000Z".into()));
-        assert_eq!(st.oyenza.pro_until, None);
-        // Signed out there is nobody to ask about (signing in asks by itself).
-        st.oyenza.link = OyenzaLink::Off;
-        st.await_pro();
-        assert!(!st.pro_awaited());
-    }
 
-    #[test]
-    fn the_add_ons_page_says_pro_and_its_last_day() {
-        let mut st = AppState::new(Settings::default(), Store::default());
-        // A computer seven hours east of UTC.
-        st.unix = 1_796_000_000;
-        let s = st.unix + 7 * 3600;
-        let (year, month, day) = poni_core::datetime::civil_from_days(s.div_euclid(86_400));
-        let rest = s.rem_euclid(86_400);
-        st.local = LocalDateTime { year, month, day, hour: (rest / 3600) as u8, minute: (rest % 3600 / 60) as u8, second: (rest % 60) as u8 };
-        assert_eq!(st.pro_line(), None, "signed out");
-        st.oyenza.link = OyenzaLink::Connected { account: "a\u{2022}\u{2022}\u{2022}@example.com".into() };
-        assert_eq!(st.pro_line(), None, "not asked yet");
-        st.set_pro(false, None);
-        assert_eq!(st.pro_line(), None, "no Pro");
-        // A voucher's Pro: its last day, as this computer counts days (17:15 UTC is the next day here).
-        st.set_pro(true, Some("2027-01-03T17:15:00.000Z".into()));
-        assert_eq!(st.pro_line().as_deref(), Some("Pro until 4 Jan 2027"));
-        // Pro with no end date.
-        st.set_pro(true, None);
-        assert_eq!(st.pro_line().as_deref(), Some("Studio Pro"));
-    }
 }

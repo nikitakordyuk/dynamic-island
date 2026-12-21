@@ -39,7 +39,6 @@ const BIG_BODY_BYTES: usize = 256 * 1024;
 pub enum Method {
     Get,
     Post,
-    Delete,
 }
 
 /// A complete response.
@@ -115,7 +114,7 @@ impl Drop for MtaGuard {
 /// Windows keeps an HTTP cache under it: a repeated GET whose answer had no
 /// `Cache-Control` comes back from that cache and never reaches the server
 /// (`cache_tests` below). A server whose answers change sends
-/// `Cache-Control: no-store`, as api.oyenza.app does on every `/island` route.
+/// `Cache-Control: no-store`.
 pub struct Client {
     http: HttpClient,
 }
@@ -186,7 +185,6 @@ impl Client {
         let method = match method {
             Method::Get => HttpMethod::Get(),
             Method::Post => HttpMethod::Post(),
-            Method::Delete => HttpMethod::Delete(),
         }
         .map_err(|e| other("could not create a request", &e))?;
         let request = HttpRequestMessage::Create(&method, &uri).map_err(|e| other("could not create a request", &e))?;
@@ -596,9 +594,7 @@ mod cache_tests {
 
     #[test]
     fn a_repeated_get_answered_with_no_store_reaches_the_server() {
-        // The headers api.oyenza.app sends on every /island route
-        // (catat-server's requirePc), so Today's bills, Health steps and
-        // money are asked for every time.
+        // A server that marks its answers no-store is asked every time.
         let (bodies, hits) = ask_twice("Cache-Control: no-store\r\nVary: Origin\r\n");
         assert_eq!((hits, bodies[1].as_str()), (2, r#"{"hit":2}"#), "answers {bodies:?}");
     }
