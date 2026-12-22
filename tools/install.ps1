@@ -19,14 +19,18 @@ $lnk = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Dynamic Isl
 if (-not (Test-Path $src)) { throw "No release build at $src. Run: cargo build --release -p poni" }
 
 # Stop every running copy (the island allows only one), wherever it was started from.
+# A Claude Code hook is the same exe for a few milliseconds: it may be gone already.
 Get-Process dynamic-island -ErrorAction SilentlyContinue | ForEach-Object {
     Write-Host "Stopping $($_.Path)"
-    Stop-Process -Id $_.Id -Force
+    Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue
 }
 Start-Sleep -Milliseconds 800
 
 New-Item -ItemType Directory -Force $dst | Out-Null
-Copy-Item $src $exe -Force
+# A hook that starts right now holds the file for a moment: try again.
+for ($try = 1; ; $try++) {
+    try { Copy-Item $src $exe -Force; break } catch { if ($try -ge 10) { throw }; Start-Sleep -Milliseconds 300 }
+}
 Write-Host "Installed $exe"
 
 $shell = New-Object -ComObject WScript.Shell
