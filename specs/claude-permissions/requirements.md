@@ -1,6 +1,6 @@
 # Requirements: answer Claude's permission requests on the island
 
-Status: Approved · Last updated: 2026-12-22
+Status: Approved; R13–R15 ("Always allow") added at the user's request, waiting for approval · Last updated: 2026-12-22
 
 ## Goal
 When a Claude Code session asks for permission to use a tool, the user can read what it wants and allow or deny it on
@@ -19,6 +19,7 @@ the island, without going back to the Claude app or the terminal.
 ## User stories
 - As the user, I want to see exactly what Claude asks to do, so I decide on facts, not on a tool's name.
 - As the user, I want to allow or deny it with one click over whatever I'm doing, so the session isn't left waiting.
+- As the user, I want to stop being asked about something I always allow, without going to Claude's own prompt.
 - As the user, I want Claude's own prompt to keep working, so the island is a shortcut and never the only way.
 
 ## Acceptance criteria
@@ -33,7 +34,7 @@ the island, without going back to the Claude app or the terminal.
   can't look like another one.
 - **R4.** WHEN the user clicks "Allow" THE SYSTEM SHALL allow that one request only; WHEN the user clicks "Deny" THE
   SYSTEM SHALL deny it, and Claude is told that the user denied it.
-- **R5.** THE SYSTEM SHALL NOT allow anything without a click on "Allow" made on that card: not on a timeout, on an
+- **R5.** THE SYSTEM SHALL NOT allow anything without a click on "Allow" (or on R14's "Always allow") made on that card: not on a timeout, on an
   error, when the island closes, by a key press, or by a click that began before the card had been on screen for
   half a second.
 - **R6.** WHEN the request isn't answered on the island (ignored, dismissed, timed out, the island not running) THE
@@ -53,6 +54,13 @@ the island, without going back to the Claude app or the terminal.
 - **R12.** THE SYSTEM SHALL take a decision's request only from its own hook process and give the answer only to the
   process that asked, so another program's window message can neither show a card nor answer one. What can't be ruled
   out (a program already running as the user) is written down in the design.
+- **R13.** WHEN Claude Code offers a lasting permission with the request THE SYSTEM SHALL show a third button, "Always…".
+  IF it offers none, or one the island doesn't fully understand, THEN there is no such button.
+- **R14.** WHEN the user clicks "Always…" THE SYSTEM SHALL change nothing yet and show, on the same card, every rule in
+  full, and how far it reaches: this project, all projects, or until this session ends. Only a click on "Always allow"
+  there applies it and allows the request; "Back" returns to the request. R3 and R5 hold for this step too.
+- **R15.** THE SYSTEM SHALL pass on exactly what Claude Code offered, never a wider or edited rule. A rule that covers
+  every use of a tool SHALL be marked as such. A mode that switches permission checks off SHALL never be offered.
 
 ## Non-functional requirements
 - Nothing runs at rest: the hook process lives only while its request waits, and the island polls nothing.
@@ -61,7 +69,11 @@ the island, without going back to the Claude app or the terminal.
 - An island that hangs or crashes never holds a session for longer than the hook's own time limit.
 
 ## Assumptions
-- Only "allow once" and "deny". "Always allow" stays in Claude's own prompt, where the rule can be read in full.
+- "Always allow" is what Claude Code itself suggests for the request. Checked on real sessions (2026-12-22): for commands
+  and web pages it is a rule saved in the project's `.claude/settings.local.json` (`Bash(mkdir -p sub)`,
+  `WebFetch(domain:example.com)`); for edits, and for commands that only touch files, it is "accept edits" until the
+  session ends. After either, Claude Code stopped asking.
+- A saved rule is taken back in that file or in Claude, not on the island.
 - Allow needs one click, not a second confirmation, also for commands that look dangerous; R2, R3 and R5 are the guard.
 - Checked on real sessions (Claude Code 2.1.351, driven as an app drives it, 2026-12-22): Claude's own prompt comes at
   once, while the hook still waits. Allow and Deny from the hook work and withdraw that prompt; a hook that ends without
@@ -71,7 +83,7 @@ the island, without going back to the Claude app or the terminal.
 - Card text is in English, as the rest of the app.
 
 ## Out of scope
-- "Always allow", editing a command before allowing it, typing a reason for a denial.
+- Writing or editing a rule or a command on the island, a list of saved rules, typing a reason for a denial.
 - Answering Claude's questions or approving plans from the island.
 - Keyboard shortcuts for Allow and Deny.
 - Other agents (Codex, Cursor and so on).

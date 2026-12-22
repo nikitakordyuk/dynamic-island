@@ -43,7 +43,7 @@ Claude's own prompt, on screen all along, decides.
 6. **The card (R2–R5, R8–R10).** `Mode::Ask`, drawn by `pages/claude_ask.rs` in every theme, 480 wide:
    - the orange spark, the project, the headline, and "1 of 3" when more wait;
    - the text in a fixed-width font on a darker field, up to 8 lines, then it scrolls with the wheel;
-   - Deny and Allow at the bottom right, the same size, Allow in Claude orange.
+   - Deny, Always… (R13) and Allow at the bottom right, the same size, Allow in Claude orange.
    Allow is dim until the card has been drawn for 0.5 s, and, for a text that scrolls, until its end was reached ("Scroll
    to the end to allow"). A press that began before that doesn't count. No key does anything.
    It comes up instead of the "Claude is waiting" notice, stays 20 seconds (4 over a full-screen app), longer while the
@@ -51,9 +51,20 @@ Claude's own prompt, on screen all along, decides.
    hides, the orange pill stays; in the Claude tab a session with a request shows "Review", which opens the same card.
 7. **The answer (R4).** A click sends `allow` or `deny` to that request's thread and removes the card at once. The hook
    prints `{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}`, or `deny` with
-   `"message":"The user denied this request."`. `updatedInput` and `updatedPermissions` are never sent, so a click can
-   neither change the command nor add a rule.
-8. **The switch (R1).** Advanced settings → Pop-ups: "Answer Claude's requests here", "Allow or deny from the island;
+   `"message":"The user denied this request."`. `updatedInput` is never sent, so a click can't change the command.
+8. **Always allow (R13–R15).** `PermissionRequest` carries `permission_suggestions`. `Request::always` reads them into
+   lines to show, and is `None` (no button) unless every entry is one of:
+   - `addRules` with `behavior: allow`: each rule as `Bash(npm run test:*)`; a rule without content, or `*`, reads "Any use
+     of Bash" in orange;
+   - `setMode` with `mode: acceptEdits`: "Accept all file edits". Any other mode, `bypassPermissions` above all: no button;
+   - `addDirectories`: "Also work in <folder>".
+   The reach comes from `destination`: `session` "Until this session ends", `localSettings` and `projectSettings` "In this
+   project" (the second adds "shared through its repository"), `userSettings` "In all your projects"; an unknown one: no
+   button. The click on "Always…" turns the card to this second step, which starts its own half second and scroll rule.
+   "Always allow" sends the word `always`; the hook process, which kept Claude's own entries, puts them unchanged into
+   `updatedPermissions` next to `behavior: allow`. The island never sends a rule, so it can't widen one. Claude Code writes
+   the file; the island doesn't touch it. The log says "claude: always allowed Bash", without the rule.
+9. **The switch (R1).** Advanced settings → Pop-ups: "Answer Claude's requests here", "Allow or deny from the island;
    Claude's own prompt still works". Shown while the Claude Code add-on is on. It rewrites the hooks as the add-on's switch
    does (backup, temporary file, rename). Switching the add-on off removes both hooks.
 
@@ -85,16 +96,17 @@ Claude's own prompt, on screen all along, decides.
 - **Claude Code changes the hook's format:** the hook then finds no known fields and exits silently.
 
 ## Testing strategy
-- poni-core: requests for each tool, odd characters, long and missing fields, table order, each way of settling, hooks
+- poni-core: requests for each tool, each kind of suggestion and the refused ones (unknown type, mode or reach), odd characters, long and missing fields, table order, each way of settling, hooks
   text in all four switch states with other people's hooks kept, the exact decision JSON.
 - poni: Allow ignored before 0.5 s, before the end of a long text, and for a press begun earlier; the next card starts its
   half second anew.
-- A real pipe between two processes of the built exe: allow, deny, no answer, island gone, wrong exe.
-- Self-test pictures: a short command, a long one that scrolls, an edit, three waiting; light, dark and lilac glass.
-- By hand, on a real session in the Claude app: allow, deny, ignore, answer in Claude first, over a full-screen app.
+- A real pipe between two processes of the built exe: allow, always (entries byte for byte), deny, no answer, island gone, wrong exe.
+- Self-test pictures: a short command, a long one that scrolls, an edit, three waiting, the "always" step; light, dark and lilac glass.
+- By hand, on a real session in the Claude app: allow, always (and no second request), deny, ignore, answer in Claude first, over a full-screen app.
 
 ## Alternatives considered
 - **Answer through `WM_COPYDATA`:** any program could send the island's hook an answer; a pipe ties it to one process.
 - **An HTTP hook to a local port:** Claude Code supports it, but it needs a port open all day and a secret in a file.
 - **A `PreToolUse` hook:** runs before every tool call, also those that need no permission, and would slow each one down.
+- **"Always allow" in one click:** quicker, but it lasts, and its rule can be wider than the command on the card.
 - **Allow on the small notice:** one line can't show a whole command.
