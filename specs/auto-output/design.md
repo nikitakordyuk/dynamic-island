@@ -31,9 +31,11 @@ pick does. The order lives in the settings; the music page's output list edits i
      - to the id the island asked for last (`expect`, set on every `SetOutput`, manual or automatic) → keep (R6); a
        manual one becomes `held`;
      - else, to the held device → keep (R10);
-     - else, to a device outside the resolved order that arrived within 3 s (R4) → switch back to the last default;
-     - else, to a device of the order that arrived within 3 s → keep (R5);
-     - else it was changed in Windows' settings → keep, and it becomes `held` (R6, R10).
+     - else, if it didn't arrive within 3 s, or a sound settings window is in front, it was picked in Windows →
+       keep, and it becomes `held` (R6, R10);
+     - else, to a device outside the resolved order, or lower in it than the last default (R4) → switch back to the
+       last default;
+     - else keep (R5): a device higher in the order, or the last default was outside it.
    `held` ends only after 10 minutes away or at another manual pick; Windows' own switches don't touch it.
 5. **Loop guard** (R8): switches made in the last 10 s are counted; a fourth is refused (and logged). Without
    device changes there is no fight to guard against: a default change with no device arriving is the person's.
@@ -44,6 +46,10 @@ The app: `App::auto_output` (`AutoWatch`). In `AppEvent::Outputs` it calls `upda
 and `Instant::now()`; a returned id goes to `Services::set_output`. `Command::SetOutput` (the list) calls
 `auto.expect(id, true, now)` (manual); the rule's own switch calls `auto.expect(id, false, now)`. The rule never
 switches while the self-test runs (its fake order). A failure is the existing `OutputFailed` path (R9).
+
+**Log (R11).** `update` keeps the reason of its last decision (`why()`); `describe(old, new, order)` words the
+difference between two reports (`None` when nothing changed, so repeated notifications add no lines). The app joins
+them in one `sound:` line per change. The log stays on the PC, so it names the devices.
 
 Why the last default disconnecting beats a pending `expect`: an unplug while a switch is on its way still ends on
 the order's first device.

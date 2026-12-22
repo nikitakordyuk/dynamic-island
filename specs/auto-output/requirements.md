@@ -35,16 +35,17 @@ plays only when picked by hand.
 - **R3.** WHEN the default output disconnects THE SYSTEM SHALL make the first connected device of the order the
   default, whichever device Windows chose in its place.
   - Verified: [x] `unplugged_headphones_go_to_realtek_whatever_windows_chose`, `a_split_burst_ends_on_the_same_device`; checked by the person (headphones unplugged)
-- **R4.** WHEN Windows makes a device outside the order the default by itself as a device connects (the default
+- **R4.** WHEN Windows makes a device outside the order, or lower in the order than the previous default, the
+  default by itself as it connects (the default
   changes within 3 seconds of a device appearing, and the island didn't ask for it) THE SYSTEM SHALL switch back
   to the previous default if it is still connected, else to the first connected device of the order, as soon as
   Windows reports the change. Not while a sound settings window is in front (Windows Settings, quick settings, the
   Sound control panel, the volume mixer, the island): picking a Bluetooth speaker there connects it first, and that
   is the person's pick, held as in R6 (the 3 seconds only tell Windows' own switch from the person's; they are not a wait).
-  - Verified: [x] `the_speaker_grabbing_the_sound_as_it_connects_is_undone` (one report or two); checked by the person with the JBL
+  - Verified: [x] `the_speaker_grabbing_the_sound_as_it_connects_is_undone` (one report or two), `a_device_lower_in_the_order_doesnt_take_the_sound_as_it_connects`; outside the order checked by the person with the JBL, lower in the order not yet
 - **R5.** WHEN a device of the order connects (the headphones come back) THE SYSTEM SHALL not switch to it by
-  itself; if Windows switches to it on its own, that is kept.
-  - Verified: [x] `returning_headphones_dont_take_the_sound`
+  itself; if Windows switches to it on its own, that is kept, unless the previous default is higher in the order (R4).
+  - Verified: [x] `returning_headphones_dont_take_the_sound`, `a_device_higher_in_the_order_may_take_the_sound_as_it_connects`
 - **R6.** WHEN the person picks an output by hand (the island's list, or Windows' own settings at any other time
   than right after a device connected) THE SYSTEM SHALL keep it until that device disconnects (then R3).
   - Verified: [x] `the_speaker_picked_in_windows_later_is_kept`, `a_hand_picked_speaker_stays_and_comes_back_within_the_hold`
@@ -62,6 +63,11 @@ plays only when picked by hand.
 - **R9.** IF an automatic switch fails THEN THE SYSTEM SHALL show the existing notice "Couldn't switch the sound
   output" and keep the device Windows chose.
   - Verified: [x] the rule's switch goes through `Services::set_output`, whose failure sends `OutputFailed` (code path only)
+- **R11.** WHEN the outputs or the default change THE SYSTEM SHALL write one line to `poni.log`: what connected and
+  went, the default before and after, each device's place in the order at that moment, the program in front, and
+  what the rule did and why. The order is logged at start (with whether Windows started the island) and on each
+  edit, and so is a pick in the island's list.
+  - Verified: [x] `the_log_line_says_what_changed_and_why`; the lines in a real `poni.log` not seen yet (the self-test starts no audio service)
 
 ## Non-functional requirements
 - Nothing runs at rest: the rule reacts only to the audio worker's device reports, which come from Windows'

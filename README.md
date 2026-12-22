@@ -81,7 +81,8 @@ nothing polls.
 
 The circle at each device's right puts it in the automatic order (1, 2, 3; a click on a number takes it out). With
 an order, sound goes to its first connected device when the island starts and when the device in use goes away,
-and if Windows moves sound to a device outside the order as it connects (a Bluetooth speaker), it goes back.
+and if Windows moves sound to a device outside the order, or lower in it, as that device connects (a Bluetooth
+speaker), it goes back.
 A device you pick yourself, here or in Windows, stays; switched off and on within 10 minutes, it gets the sound
 back.
 
