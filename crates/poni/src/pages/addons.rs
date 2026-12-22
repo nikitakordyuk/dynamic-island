@@ -102,6 +102,7 @@ fn icon(a: &Addon) -> Icon {
         "downloader" => Icon::Download,
         "ai" => Icon::Ai,
         "claude" => Icon::Ai,
+        "clipboard" => Icon::Clipboard,
         _ => Icon::Addons,
     }
 }

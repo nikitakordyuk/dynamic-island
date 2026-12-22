@@ -19,8 +19,6 @@ pub enum MediaCmd {
 pub enum Sound {
     /// Gentle chime (timer finished, reminder).
     Chime,
-    /// Short tick (button feedback) — currently unused.
-    Tick,
 }
 
 /// Phone drop (the Shelf's phone panel).
@@ -92,8 +90,6 @@ pub enum Command {
     DragOut(Vec<String>),
     /// Request a thumbnail for a shelf item (async; arrives as `AppEvent::ShelfThumb`).
     LoadThumb(String),
-    /// Give the island keyboard focus for a text field.
-    FocusText,
     /// The Script page's Paste: the clipboard's text, line breaks kept,
     /// becomes the script.
     ScriptPaste,
@@ -116,7 +112,6 @@ pub enum Command {
     SetPage(PageKind),
     /// Keep the island open even when the cursor leaves.
     SetPinned(bool),
-    Collapse,
     Play(Sound),
     /// Open a URL in the default browser.
     OpenUrl(String),
@@ -141,9 +136,20 @@ pub enum Command {
     Phone(PhoneCmd),
     /// Notifications.
     Notify(NotifyCmd),
+    /// The Clipboard page (`pages::clipboard`).
+    Clip(ClipCmd),
     Usage(UsageCmd),
     /// The Downloads page (`pages::downloads`).
     Download(DownloadCmd),
+}
+
+/// What the Clipboard page asks for, by the entry's id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClipCmd {
+    /// Put it back on the clipboard.
+    Copy(u64),
+    Remove(u64),
+    Clear,
 }
 
 /// What the Downloads page asks for.

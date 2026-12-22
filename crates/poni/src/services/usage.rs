@@ -616,11 +616,6 @@ fn look_order() -> impl Iterator<Item = (usize, &'static dyn Provider)> {
     usage::all().into_iter().enumerate()
 }
 
-/// A service's place in `ProviderId::ALL`, and so in the worker's list.
-fn at(id: ProviderId) -> usize {
-    ProviderId::ALL.iter().position(|p| *p == id).unwrap_or(0)
-}
-
 /// What one want gave: files (whole, the newest of a folder, a piece) as
 /// `pace` reads them, a Mac keychain item, a kept key.
 fn read(w: &Want, names: &[&'static str]) -> Got {
@@ -794,6 +789,11 @@ fn unseal(_sealed: &[u8], _key: Option<&[u8]>) -> Got {
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
+
+    /// A service's place in `ProviderId::ALL`, and so in the worker's list.
+    fn at(id: ProviderId) -> usize {
+        ProviderId::ALL.iter().position(|p| *p == id).unwrap_or(0)
+    }
     use crate::events::SendHwnd;
     use studio_usage::{Source, Window, WindowKind};
     use std::sync::mpsc::{channel, Receiver};

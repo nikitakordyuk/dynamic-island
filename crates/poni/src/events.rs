@@ -51,8 +51,10 @@ impl EventSink {
         }
     }
 
-    pub fn hwnd(&self) -> SendHwnd {
-        self.hwnd
+    /// A sink with no window to wake.
+    #[cfg(test)]
+    pub fn for_test(tx: Sender<AppEvent>) -> Self {
+        Self::new(tx, SendHwnd::new(windows::Win32::Foundation::HWND::default()))
     }
 }
 
@@ -132,14 +134,16 @@ pub enum AppEvent {
     /// Notifications: what Windows allows, and new notifications
     /// (`services::notifications`).
     Notify(crate::services::notifications::NotifyEvent),
+    /// Who uses a microphone or a camera changed (`services::capture_use`).
+    Capture(poni_core::capture::InUse),
+    /// Something was copied, or put back (`services::clip_watch`).
+    Clip(crate::services::clip_watch::ClipEvent),
     /// The AI tab's readings, typed keys and heads-up notices (`services::usage`).
     Usage(crate::services::usage::UsageEvent),
     /// A Claude Code permission request came or went (`services::claude_ask`).
     Ask(crate::services::claude_ask::AskEvent),
     /// Start with Windows is on (true) or off, read for the Settings page.
     Autostart(bool),
-    /// Free-form log line from a service thread.
-    Log(String),
     /// The Glass theme's screen copy has new pixels (or stopped).
     Backdrop,
 }

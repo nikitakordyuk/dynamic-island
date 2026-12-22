@@ -10,6 +10,8 @@ pub mod backdrop;
 pub mod bluetooth;
 pub mod claude_ask;
 pub mod claude_hooks;
+pub mod capture_use;
+pub mod clip_watch;
 pub mod clipboard;
 pub mod frames;
 pub mod fullscreen;
@@ -31,6 +33,7 @@ pub mod sound;
 pub mod notifications;
 pub mod sysmon;
 pub mod usage;
+pub mod wnf;
 
 use crate::commands::{MediaCmd, UsageCmd};
 use crate::events::EventSink;

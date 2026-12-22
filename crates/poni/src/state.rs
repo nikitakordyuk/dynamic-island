@@ -148,9 +148,6 @@ pub enum NotifyAccess {
     /// Not looked at yet: the add-on is off, or just came on.
     #[default]
     Unknown,
-    /// This copy has no package identity (the download from GitHub), and
-    /// Windows lets only a packaged app read notifications.
-    NoPackage,
     /// Windows hasn't been asked yet, or its question was closed unanswered.
     Ask,
     /// Windows' question is on screen.
@@ -305,6 +302,8 @@ pub struct PageUiState {
     pub peek: poni_core::peek::Peek,
     /// The Downloads page: its link field, mode and scroll.
     pub downloads: crate::pages::downloads::DownloadsUi,
+    /// The Clipboard page: its scroll, and the entry just put back.
+    pub clipboard: crate::pages::clipboard::ClipboardUi,
     /// The AI tab's own state while it shows (`pages::usage`).
     pub usage: crate::pages::usage::UsageUi,
 }
@@ -512,6 +511,13 @@ pub struct AppState {
     pub recorder: bool,
     /// The Downloads page's jobs (`poni_core::downloads`), in memory only.
     pub downloads: poni_core::downloads::Jobs,
+    /// Who uses a microphone or a camera now (`marks`; empty with the
+    /// switches off).
+    pub capture: poni_core::capture::InUse,
+    /// What was copied while the Clipboard add-on is on (memory only), and
+    /// its pictures' thumbnails by entry id.
+    pub clips: poni_core::clip_history::History,
+    pub clip_thumbs: HashMap<u64, Image>,
     /// This app offers the Downloader: Windows outside the Microsoft Store
     /// build, and the Mac (set at start).
     pub downloader_offered: bool,
@@ -519,10 +525,9 @@ pub struct AppState {
     pub rec: RecView,
     /// Whether Windows lets the island read notifications.
     pub notify_access: NotifyAccess,
-    /// This copy can read other apps' notifications: Windows lets only an app
-    /// with a package identity, the Microsoft Store copy, do it. The download
-    /// can't, so it offers no Notifications at all. Set once at start (the
-    /// self-test sets it per scene).
+    /// This copy can read other apps' notifications: every Windows it runs on
+    /// (the listener came with Windows 10 1607), never the Mac. Set once at
+    /// start (the self-test sets it per scene).
     pub notify_can: bool,
     /// The AI tab's readings (its choices: `settings.usage`).
     pub usage: UsageState,
@@ -597,6 +602,9 @@ impl AppState {
             script_hidden: None,
             recorder: false,
             downloads: poni_core::downloads::Jobs::default(),
+            capture: Default::default(),
+            clips: Default::default(),
+            clip_thumbs: HashMap::new(),
             downloader_offered: false,
             rec: RecView::default(),
             notify_access: NotifyAccess::Unknown,
@@ -625,6 +633,7 @@ impl AppState {
             PageKind::System => !st.system_on(),
             PageKind::Downloads => !st.downloader_on(),
             PageKind::Claude => !st.claude_on(),
+            PageKind::Clipboard => !st.clipboard_on(),
             PageKind::Record => !st.record_on(),
             PageKind::Notifications => !st.notifications_on(),
             PageKind::Ai => !st.ai_usage_on(),
@@ -682,6 +691,11 @@ impl AppState {
     /// The Claude Code add-on is on: the Claude tab and pill show.
     pub fn claude_on(&self) -> bool {
         self.addon(poni_core::addons::CLAUDE_CODE.id) == AddonStatus::Ready
+    }
+
+    /// The Clipboard add-on is on: its tab shows and copies are kept.
+    pub fn clipboard_on(&self) -> bool {
+        self.addon(poni_core::addons::CLIPBOARD.id) == AddonStatus::Ready
     }
 
     /// The System add-on is on: the System tab shows.
@@ -864,7 +878,7 @@ mod tests {
         let mut st = AppState::new(Settings::default(), Store::default());
         st.now = 100.0;
         let notice = |title: &str| Notice {
-            icon: Icon::Steps,
+            icon: Icon::Timer,
             color: palette::GREEN,
             title: title.into(),
             title_dim: String::new(),

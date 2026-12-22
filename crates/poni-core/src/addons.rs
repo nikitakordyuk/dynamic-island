@@ -230,8 +230,20 @@ pub const CLAUDE_CODE: Addon = Addon {
     files: &[],
 };
 
+/// Clipboard: the last things copied, in memory only (`clip_history`,
+/// `specs/clipboard-notifications-privacy`). Its code is in the app, so there
+/// is nothing to download; off, nothing watches the clipboard.
+pub const CLIPBOARD: Addon = Addon {
+    id: "clipboard",
+    title: "Clipboard",
+    blurb: "Get back what you copied earlier. Kept in memory only.",
+    mac_blurb: None,
+    tag: "",
+    files: &[],
+};
+
 /// Every add-on, in the order the Add-ons page lists them.
-pub const ALL: &[&Addon] = &[&SCRIPT_READER, &SYSTEM, &SCREEN_RECORDER, &AI_USAGE, &DOWNLOADER, &CLAUDE_CODE];
+pub const ALL: &[&Addon] = &[&SCRIPT_READER, &SYSTEM, &SCREEN_RECORDER, &AI_USAGE, &DOWNLOADER, &CLAUDE_CODE, &CLIPBOARD];
 
 /// Where an add-on stands, as the Add-ons page shows it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -329,14 +341,12 @@ mod tests {
 
     #[test]
     fn built_in_add_ons_are_off_until_switched_on() {
-        for a in [&SYSTEM] {
+        for a in [&SYSTEM, &CLIPBOARD] {
             assert!(!a.downloads() && a.size() == 0, "{}", a.id);
             assert_eq!(Addon::find(a.id), Some(a));
             assert_eq!(Status::Ready.line(a, false), "On");
             assert!(!Settings::default().addon_on(a.id), "{} is off for everyone until they switch it on", a.id);
         }
-        // Clipboard history left the app after 0.2.8: no add-on by that id.
-        assert_eq!(Addon::find("clipboard"), None);
         // Notifications left the add-ons after 0.2.24: it's on wherever Windows
         // lets the copy read notifications, and Settings' tabs row switches it off.
         assert_eq!(Addon::find("notifications"), None);
@@ -384,7 +394,7 @@ mod tests {
     fn add_ons_are_listed_in_order_each_with_its_own_id() {
         // The Add-ons page's order.
         let ids: Vec<&str> = ALL.iter().map(|a| a.id).collect();
-        assert_eq!(ids, ["script", "system", "recorder", "ai", "downloader", "claude"]);
+        assert_eq!(ids, ["script", "system", "recorder", "ai", "downloader", "claude", "clipboard"]);
         for (i, a) in ALL.iter().enumerate() {
             // The key in settings.json and the folder's name.
             assert!(!a.id.is_empty() && a.id.bytes().all(|b| b.is_ascii_lowercase()), "{}", a.id);

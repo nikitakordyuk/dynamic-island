@@ -247,17 +247,38 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect);  // draw + handle input
   ends with it. The app's side (`app_downloads.rs`, and the Mac's twin
   `mac/app_downloads.rs`) starts queued jobs as places free up and puts
   finished files, saved to the Downloads folder, on the Shelf.
+* Clipboard (`pages/clipboard.rs`) is a tab only while its add-on is on
+  (`AppState::clipboard_on`; built in, off by default): the last texts and
+  pictures copied, in memory only (`poni_core::clip_history`: 30 entries, 64
+  MB, nothing serializable, `Debug` without contents). `WM_CLIPBOARDUPDATE`
+  on the helper window wakes the thread `poni-clipboard`
+  (`services::clip_watch`), which reads the copy, leaves out what its program
+  marked private, turns bitmaps into PNG and makes the thumbnail; it also
+  puts an entry back.
+* The marks (`marks.rs`) say that a microphone or a camera is in use: discs
+  at the closed island's right end, a line with the programs' names on the
+  open one. `activities::geom` grows the island by `marks::grow` and
+  `activities::draw` / `pages::draw_expanded` give the content the rest
+  (`marks::split`), so it keeps its size. `services::capture_use` (thread
+  `poni-capture`, asleep between Windows' notices) follows Core Audio's
+  sessions on each connected capture device and, once a camera is connected,
+  Media Foundation's sensor activity monitor; the rules are in
+  `poni_core::capture`. (The registry's `LastUsedTime` values, the usual
+  way, are no longer written on Windows build 26300.)
 * Notifications (`pages/notifications.rs`) is a tab wherever the copy can
-  read notifications (`AppState::notify_can`, the Store copy) until its chip
+  read notifications (`AppState::notify_can`: every Windows) until its chip
   in Settings' tabs row switches it off (`AppState::notifications_on`; on
   by default, not an add-on): what Windows allows
   (`AppState::notify_access`, with Allow or Windows settings), the apps
   that sent a notification since it came on with a switch each, and
   whether a notice shows who it's from and the message
   (`settings.notifications`, `poni_core::notifications`). Windows'
-  notification listener (`services::notifications`) needs a package
-  identity, so only the Store copy listens; its NotificationChanged event
-  brings each new notification (no polling), and `pages::notifications::
+  notification listener (`services::notifications`) gives its list to any
+  app it allows, but its NotificationChanged event only to a packaged one.
+  So the thread `poni-notify` reads the list when a WNF state says an app
+  posted something (`services::wnf`, undocumented; without it, when a banner's
+  window shows) and `poni_core::notifications::Known` picks the new ones. While Do
+  not disturb is on they aren't shown. `pages::notifications::
   message_notice` turns one from an app that's on into a notice whose Open,
   or a click on it, opens the app (`shell::open_app`, the Apps folder).
 * IELTS is taken down for now (`poni_core::addons::TAKEN_DOWN`, 5 Dec 2026):
@@ -341,12 +362,14 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect);  // draw + handle input
 | `state.rs`, `events.rs`, `commands.rs` | shared contracts |
 | `pages/*.rs` | expanded pages |
 | `last_call.rs` | the Caffeine add-on's reminder: the minute it shows (`poni_core::caffeine::reminder_at`, worked out again only when the drinks, the settings or the day change), once a day, as a notice from `tick`; the app's wake time includes it; nothing runs in between |
-| `services/*.rs` | media (Apple Music's own progress slider and back button through UI Automation in `applemusic_ui`: it declines both from Windows' media controls), lyrics/http, audio, bluetooth, fullscreen, clipboard (plain-text read and write for paste and the Apple Music token; nothing watches it), imaging, ielts (the IELTS page's calls, microphone and voice, only while that page is open or a session runs), mic (WASAPI capture, only while recording), notes (Meeting notes: the microphone and the PC's own sound, only while recording; the hand-over to the server, only after Stop until the notes are saved), voice (Oyen's clips, only while one plays), oyenza, power, sound, stocks (the Stocks page's prices from oyenza.trade, only while the page is open), notifications (Notifications: Windows' notification listener, in the Store copy only, event-driven while it is on and Windows allows it), sysstats, usage (the AI tab's readings: each service's own sign-in files and server, only while the tab is open or the heads-up notices are on; see [AI usage](#ai-usage)), phonedrop (started and stopped by the Shelf's phone panel), sysmon (the System page's readings: each second while the page is open or a game's readout shows, a light reading a second for the kept minute while it's closed; all of it rests while nobody is at the PC, the kept minute also on battery saver; while the page is open on a desktop it also loads NVML for an NVIDIA card's watts and reads a power supply that reports over USB, both closed with the page), psu (that power supply: found among the HID devices by its USB ids, read with requests only, replies matched to them), addons (add-on files: downloaded from their GitHub pre-release, or a tool's own release for the Downloader's yt-dlp and QuickJS-ng, when an add-on is switched on, checked against the size and SHA-256 in `poni_core::addons`, deleted when it is switched off; asleep otherwise), downloader (the Downloader's yt-dlp: one per download, without a window, in a job object that ends it and what it started; nothing between downloads), frames (Show over games' frame count: a real-time event tracing session of the game's Present calls, only while the readout shows; the one-time OK that lets the app read it is `dynamic-island.exe --allow-fps <SID>`, run elevated) |
+| `services/*.rs` | media (Apple Music's own progress slider and back button through UI Automation in `applemusic_ui`: it declines both from Windows' media controls), lyrics/http, audio, bluetooth, fullscreen, clipboard (read and write: paste, the Apple Music token, and the Clipboard add-on's copies), clip_watch (the Clipboard add-on's thread, only while it is on), capture_use (who uses the microphone and the camera, event-driven), wnf (two undocumented Windows states: a notification was posted, Do not disturb), imaging, ielts (the IELTS page's calls, microphone and voice, only while that page is open or a session runs), mic (WASAPI capture, only while recording), notes (Meeting notes: the microphone and the PC's own sound, only while recording; the hand-over to the server, only after Stop until the notes are saved), voice (Oyen's clips, only while one plays), oyenza, power, sound, stocks (the Stocks page's prices from oyenza.trade, only while the page is open), notifications (Notifications: Windows' notification listener, event-driven while it is on and Windows allows it), sysstats, usage (the AI tab's readings: each service's own sign-in files and server, only while the tab is open or the heads-up notices are on; see [AI usage](#ai-usage)), phonedrop (started and stopped by the Shelf's phone panel), sysmon (the System page's readings: each second while the page is open or a game's readout shows, a light reading a second for the kept minute while it's closed; all of it rests while nobody is at the PC, the kept minute also on battery saver; while the page is open on a desktop it also loads NVML for an NVIDIA card's watts and reads a power supply that reports over USB, both closed with the page), psu (that power supply: found among the HID devices by its USB ids, read with requests only, replies matched to them), addons (add-on files: downloaded from their GitHub pre-release, or a tool's own release for the Downloader's yt-dlp and QuickJS-ng, when an add-on is switched on, checked against the size and SHA-256 in `poni_core::addons`, deleted when it is switched off; asleep otherwise), downloader (the Downloader's yt-dlp: one per download, without a window, in a job object that ends it and what it started; nothing between downloads), frames (Show over games' frame count: a real-time event tracing session of the game's Present calls, only while the readout shows; the one-time OK that lets the app read it is `dynamic-island.exe --allow-fps <SID>`, run elevated) |
 | `settings_window.rs`, `settings_host.rs` | the Settings window: its sections, rows and drawing (shared with the Mac), and the Windows window that shows them |
 | `dragdrop.rs`, `shell.rs`, `tray.rs`, `autostart.rs` | OS integration |
 | `version.rs` | which build this is for the menu's About line: the version, and from `build.rs` release, test build (commit) or local build, and the day CI built it |
 | `updates.rs` | new versions, the app's side: when to read the update file (`update.json` remembers), the island's notice ("Update available x", Hide), the offer the menu and Settings show, and on Windows the new version's Setup (downloaded first, run with `/S /reopen` now or before the next start); the Update sheet it opens is drawn by `pages/settings.rs` (rules in `poni_core::update`, the read and signature check in `services/update.rs`; docs/updates.md) |
 | `selftest.rs` | `dynamic-island.exe --selftest <dir>` scripted screenshots for CI |
+| `app_live.rs` | the app's side of the clipboard history, other apps' notifications and the microphone and camera marks: starting and stopping their threads, and what they report |
+| `app_selftest.rs` | The self-test's way into the app: set up a state, click, draw a frame and read it back |
 
 ## Data
 

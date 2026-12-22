@@ -198,6 +198,7 @@ impl Island {
     }
 
     /// Jump straight to `g` without animating.
+    #[cfg(test)]
     pub fn snap(&mut self, g: Geom) {
         self.target = g;
         self.w.snap(g.w);

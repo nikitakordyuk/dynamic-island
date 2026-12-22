@@ -249,6 +249,9 @@ pub struct GlassPass {
     blur: ID2D1Effect,
     copy: Option<Copy>,
     out: Option<Out>,
+    /// What `out` holds: the same glass again needs no drawing (the equalizer
+    /// moves over glass that stands still, near 60 times a second).
+    drawn: Option<(GlassParams, RECT)>,
 }
 
 impl GlassPass {
@@ -297,6 +300,7 @@ impl GlassPass {
             blur,
             copy: None,
             out: None,
+            drawn: None,
         })
     }
 
@@ -306,11 +310,13 @@ impl GlassPass {
 
     pub fn clear_copy(&mut self) {
         self.copy = None;
+        self.drawn = None;
     }
 
     /// Upload a screen copy (BGRA, `w`×`h`, the window's own rectangle) and
     /// frost it for `scale` pixels per DIP.
     pub unsafe fn set_copy(&mut self, d3d: &ID3D11Device, ctx: &ID3D11DeviceContext, dc: &ID2D1DeviceContext, px: &[u8], w: i32, h: i32, scale: f32) -> Result<()> {
+        self.drawn = None;
         if w <= 0 || h <= 0 || px.len() < (w * h * 4) as usize {
             return Err(E_FAIL.into());
         }
@@ -364,15 +370,20 @@ impl GlassPass {
     ) -> Result<()> {
         let scale = dpi / 96.0;
         if self.copy.as_ref().is_some_and(|c| c.scale != scale) {
+            self.drawn = None;
             self.frost(dc, scale)?;
         }
         if !self.out.as_ref().is_some_and(|o| o.w == surf_w && o.h == surf_h && o.dpi == dpi) {
             self.out = None;
+            self.drawn = None;
             let tex = texture(d3d, dc, surf_w, surf_h, true, dpi)?;
             let mut rtv = None;
             d3d.CreateRenderTargetView(&tex.tex, None, Some(&mut rtv))?;
             let rtv = rtv.ok_or(windows::core::Error::from(E_FAIL))?;
             self.out = Some(Out { rtv, tex, w: surf_w, h: surf_h, dpi });
+        }
+        if self.drawn == Some((*p, area)) {
+            return Ok(());
         }
         let Some(out) = self.out.as_ref() else { return Err(E_FAIL.into()) };
         let use_copy = p.use_copy && self.copy.is_some();
@@ -418,7 +429,7 @@ impl GlassPass {
         ctx.Draw(3, 0);
         ctx.PSSetShaderResources(0, Some(&[None, None, None]));
         ctx.OMSetRenderTargets(None, None::<&ID3D11DepthStencilView>);
-        let _ = d3d;
+        self.drawn = Some((*p, area));
         Ok(())
     }
 
@@ -475,6 +486,8 @@ pub struct Glass {
     snap: bool,
     /// The self-test drew the backdrop itself: no screen copy, no exclusion.
     injected: bool,
+    /// The part of the window the copy thread watches (window pixels).
+    watch: RECT,
     /// Self-test switches: lens strength (1) and whether to use the copy.
     pub lens: f32,
     pub use_copy: bool,
@@ -500,6 +513,7 @@ impl Glass {
             probe_px: 0,
             snap: false,
             injected: false,
+            watch: RECT::default(),
             lens: 1.0,
             use_copy: true,
         }
@@ -565,6 +579,7 @@ impl Glass {
         self.monitor = monitor;
         self.rect = rect;
         self.copy = Some(Backdrop::start(sink.clone(), monitor, rect));
+        self.watch = RECT::default();
     }
 
     fn stop_for(&mut self, hwnd: HWND, gfx: &mut Gfx, why: String) {
@@ -649,6 +664,19 @@ impl Glass {
         if self.under.is_none() || px != self.under_px {
             self.under = self.frame.as_ref().and_then(|f| poni_core::glass::sample_backdrop(&f.px, f.w as usize * 4, (px.left, px.top, px.right, px.bottom), (2.0 * scale).max(2.0) as usize));
             self.under_px = px;
+        }
+        // What the glass shows of the screen: under the body, and as far around
+        // it as the heavy frost reaches (three of its sigmas).
+        let reach = (3.0 * FROST_HI * scale).ceil() as i32;
+        let watch = RECT {
+            left: (body.x * scale).floor() as i32 - reach,
+            top: (body.y * scale).floor() as i32 - reach,
+            right: ((body.x + body.w) * scale).ceil() as i32 + reach,
+            bottom: ((body.y + body.h) * scale).ceil() as i32 + reach,
+        };
+        if let Some(c) = self.copy.as_ref().filter(|_| watch != self.watch) {
+            c.set_watch(watch);
+            self.watch = watch;
         }
         let under = self.under.filter(|_| has_copy || self.frame.is_some());
         let mut pending = false;

@@ -156,6 +156,9 @@ pub struct Settings {
     pub hud_volume: bool,
     pub hud_power: bool,
     pub hud_bluetooth: bool,
+    /// Marks on the island while a program uses a microphone, or a camera.
+    pub mark_mic: bool,
+    pub mark_camera: bool,
     pub sounds: bool,
     /// Page shown first when expanding ("media", "shelf", "tasks", "focus", "ai").
     pub start_page: String,
@@ -280,6 +283,8 @@ impl Default for Settings {
             hud_volume: true,
             hud_power: true,
             hud_bluetooth: true,
+            mark_mic: true,
+            mark_camera: true,
             sounds: true,
             start_page: "media".into(),
             remember_page: true,

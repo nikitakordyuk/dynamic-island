@@ -255,7 +255,12 @@ pub(crate) fn clock_badge(st: &AppState) -> Option<ClockBadge> {
     }
 }
 
+/// The island's size for `m`, with room for the marks (`marks`).
 pub fn geom(m: &Mode, st: &AppState) -> Geom {
+    crate::marks::grow(m, st, content_geom(m, st))
+}
+
+fn content_geom(m: &Mode, st: &AppState) -> Geom {
     if let Some(g) = crate::pill::geom(m, st) {
         return g;
     }
@@ -376,13 +381,15 @@ const BLINK_PERIOD: f64 = 5.5;
 const BLINK_LEN: f64 = 0.14;
 
 
-/// Oyen sleeps from midnight to five.
-pub(crate) fn night(st: &AppState) -> bool {
-    st.local.hour < 5
+pub fn draw(ui: &mut Ui, st: &mut AppState, m: &Mode, body: Rect) {
+    let (content, marks) = crate::marks::split(m, st, body);
+    draw_mode(ui, st, m, content);
+    if let Some(r) = marks {
+        crate::marks::draw(ui, st, m, r);
+    }
 }
 
-
-pub fn draw(ui: &mut Ui, st: &mut AppState, m: &Mode, body: Rect) {
+fn draw_mode(ui: &mut Ui, st: &mut AppState, m: &Mode, body: Rect) {
     if crate::pill::draw(ui, st, m, body) {
         return;
     }

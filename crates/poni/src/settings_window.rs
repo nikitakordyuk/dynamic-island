@@ -275,6 +275,8 @@ pub enum Key {
     HudVolume,
     HudPower,
     HudBluetooth,
+    MarkMic,
+    MarkCamera,
     /// Allow or deny Claude Code's permission requests on the island.
     ClaudeAsk,
     RememberPage,
@@ -481,6 +483,13 @@ pub fn blocks(section: Section, st: &AppState) -> Vec<Block> {
                     switch(Key::HudBluetooth, "Bluetooth", Some("When headphones and other devices connect"), s.hud_bluetooth),
                 ],
             )];
+            all.push(Block::Group(
+                Some("While in use"),
+                vec![
+                    switch(Key::MarkMic, "Microphone", Some("A mark on the island while a program listens"), s.mark_mic),
+                    switch(Key::MarkCamera, "Camera", Some("A mark on the island while a program watches"), s.mark_camera),
+                ],
+            ));
             if st.claude_on() {
                 all.push(Block::Group(
                     Some("Claude Code"),
@@ -641,6 +650,8 @@ pub fn apply(st: &mut AppState, key: Key, act: Act) {
         Key::HudVolume => s.hud_volume = !s.hud_volume,
         Key::HudPower => s.hud_power = !s.hud_power,
         Key::HudBluetooth => s.hud_bluetooth = !s.hud_bluetooth,
+        Key::MarkMic => s.mark_mic = !s.mark_mic,
+        Key::MarkCamera => s.mark_camera = !s.mark_camera,
         Key::ClaudeAsk => s.claude_ask = !s.claude_ask,
         Key::RememberPage => s.remember_page = !s.remember_page,
         Key::StartPage => {
@@ -1826,7 +1837,7 @@ mod tests {
         let listed = |st: &AppState| row(Section::Tabs, st, Key::Tab(PageKind::Notifications)).is_some();
         assert!(!listed(&st), "the download has no Notifications");
         st.notify_can = true;
-        assert!(listed(&st) && st.notifications_on(), "on from the start in the Store copy");
+        assert!(listed(&st) && st.notifications_on(), "on from the start");
         apply(&mut st, Key::Tab(PageKind::Notifications), Act::Toggle);
         assert!(!st.notifications_on() && st.cmds.iter().any(|c| matches!(c, Command::SaveSettings)));
         apply(&mut st, Key::Tab(PageKind::Notifications), Act::Toggle);

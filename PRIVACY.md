@@ -44,7 +44,11 @@ Nothing else is sent anywhere. Music, volume, Bluetooth battery levels, the date
 
 **The Glass theme reads the screen behind the island, only while it's on.** To bend what's under the island, Dynamic Island copies the part of your screen behind its window (the island and the space it opens into) whenever something there changes. It doesn't copy while the island is hidden, while a full-screen app is in front, or while the PC is locked. The copy stays in your PC's memory and on its graphics card, and each new copy replaces the last. It is never saved, never shown anywhere else and never sent anywhere. While Glass is on, Windows leaves Dynamic Island out of screenshots, screen recordings and screen sharing. Switch to Classic or Oyen to stop both.
 
-**Notifications, only in the Microsoft Store copy, and only once you allow it in Windows.** In the Microsoft Store copy, Dynamic Island can read the notifications other apps show (the app's name and the notification's text). It's on from the start, but nothing is read until you press **Allow** on its tab and say yes to Windows' question. Then it reads each new one as it arrives, shows the ones from the apps you picked on the island for a few seconds, and sends nothing anywhere. Take it back any time in Windows Settings > Privacy & security > Notifications, or switch Notifications off under **Tabs** in Settings. The download from GitHub can't read notifications and has no Notifications.
+**Notifications, only once Windows allows it.** Dynamic Island can read the notifications other apps show (the app's name and the notification's text). It's on from the start, but nothing is read until Windows' notification access allows it (**Allow** on its tab asks). Then it reads Windows' list each time an app posts something, shows the new ones from the apps you picked on the island for a few seconds, and sends nothing anywhere. Take it back any time in Windows Settings > Privacy & security > Notifications, or switch Notifications off under **Tabs** in Settings.
+
+**Clipboard history, only while its add-on is on.** With Clipboard on, Dynamic Island reads each text or picture you copy and keeps the last 30 in memory, to give them back when you ask. They are never written to disk, to the log or sent anywhere, and are forgotten when the app closes or you switch Clipboard off. A copy its program marks as private (as password managers do) isn't kept. Off, which is how it starts, nothing watches the clipboard.
+
+**Who uses the microphone and the camera, to show the marks.** Dynamic Island asks Windows which programs have a microphone or a camera open and shows their names. It never opens either itself and hears or sees nothing. Nothing about it is saved or sent. Settings > Pop-ups > While in use switches it off.
 
 ## What stays on your PC
 
@@ -58,6 +62,7 @@ Nothing else is sent anywhere. Music, volume, Bluetooth battery levels, the date
 | Files you accepted from your phone with Phone drop | `Downloads\Dynamic Island\`, kept when you uninstall |
 | Files you saved with the Downloader | Your Downloads folder, kept when you uninstall |
 | Notifications' choices: the names and ids of the apps that sent a notification since it came on, and which ones show. The notifications themselves are kept in memory only, for the few seconds the island shows one; Windows keeps its own list, as it always does | `%APPDATA%\DynamicIsland\` (choices), memory only (notifications) |
+| What you copied, only while Clipboard is on | Memory only, until the app closes or Clipboard goes off |
 | What Dynamic Island Recorder tells the island about its recording (starting, recording, paused, saving and its length) and that it has spoken to the island once. The messages go from one app to the other on this PC, and the videos stay the recorder's | Memory only, and one flag in `%APPDATA%\DynamicIsland\` |
 
 There is no installer yet: to remove the app, quit it, turn off **Start with Windows**, and delete `dynamic-island.exe`, `%LOCALAPPDATA%\DynamicIsland\` (cache, log, add-ons, the Apple Music token, the AI tab's keys) and, if you don't want your data either, `%APPDATA%\DynamicIsland\`.

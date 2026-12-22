@@ -1,5 +1,5 @@
-//! Notifications page, the bell tab while Notifications is on (Windows'
-//! Store copy, on by default): other apps' notifications on the island
+//! Notifications page, the bell tab while Notifications is on (as it is by
+//! default): other apps' notifications on the island
 //! (`poni_core::notifications`, read by `services::notifications`).
 //!
 //! First a bell and what Windows allows, with Allow while Windows hasn't
@@ -68,7 +68,6 @@ const SETTINGS: Button = ("Windows settings", NotifyCmd::OpenWindowsSettings, fa
 fn access_look(access: NotifyAccess) -> (&'static str, Vec<Button>) {
     match access {
         NotifyAccess::Unknown => ("Checking with Windows\u{2026}", vec![]),
-        NotifyAccess::NoPackage => ("Windows lets only the Microsoft Store copy read notifications.", vec![]),
         NotifyAccess::Ask => ("Windows asks you once before the island can read notifications.", vec![("Allow", NotifyCmd::Ask, true)]),
         NotifyAccess::Asking => ("Answer Windows' question to go on.", vec![]),
         NotifyAccess::Unanswered => ("Windows got no answer. Ask again, or turn it on in Windows' settings.", vec![("Ask again", NotifyCmd::Ask, true), SETTINGS]),
@@ -165,7 +164,7 @@ mod tests {
         assert_eq!(asks(NotifyAccess::Ask), [NotifyCmd::Ask]);
         assert_eq!(asks(NotifyAccess::Unanswered), [NotifyCmd::Ask, NotifyCmd::OpenWindowsSettings]);
         assert_eq!(asks(NotifyAccess::Denied), [NotifyCmd::OpenWindowsSettings]);
-        for a in [NotifyAccess::Unknown, NotifyAccess::NoPackage, NotifyAccess::Asking, NotifyAccess::Allowed, NotifyAccess::Failed] {
+        for a in [NotifyAccess::Unknown, NotifyAccess::Asking, NotifyAccess::Allowed, NotifyAccess::Failed] {
             assert!(asks(a).is_empty(), "{a:?}");
         }
     }

@@ -21,7 +21,6 @@ pub enum Icon {
     Lyrics,
     Timer,
     Coffee,
-    Steps,
     Tray,
     ListChecks,
     Check,
@@ -31,12 +30,6 @@ pub enum Icon {
     Minus,
     Close,
     Clipboard,
-    Copy,
-    Calendar,
-    Clock,
-    Cpu,
-    Memory,
-    Disk,
     Battery,
     Bolt,
     Bluetooth,
@@ -56,18 +49,6 @@ pub enum Icon {
     Phone,
     /// Oyenza: show a hidden sum.
     Eye,
-    /// Oyenza: money that arrived.
-    MoneyIn,
-    /// Oyenza: money that went out.
-    MoneyOut,
-    /// Oyenza: money moved between the person's own wallets.
-    Transfer,
-    /// Oyenza: a credit card bill.
-    Card,
-    /// Oyenza: the tab.
-    Wallet,
-    /// Oyenza: signed out.
-    Unlink,
     /// The header's Settings button.
     Gear,
     /// The System tab: a dial with its needle.
@@ -80,18 +61,12 @@ pub enum Icon {
     Addons,
     /// The Script tab: lines of text with a cue arrow at the line to say.
     Script,
-    /// A crescent moon: Prayer times.
-    Moon,
     /// Stop (the adzan): a rounded square.
     Stop,
     /// A new version: an arrow down into a tray.
     Download,
     /// Record (Oyenza Studio Recorder): a dot that fits inside `Circle`.
     Record,
-    /// The Stocks tab: a line climbing to the right, its arrowhead at the end.
-    Stocks,
-    /// A magnifying glass: the Stocks page's search.
-    Search,
     /// The Record tab: a ring with the record dot inside.
     Recorder,
     /// The Record page's targets: a display, an app window, a dragged-out area.
@@ -103,8 +78,6 @@ pub enum Icon {
     Mic,
     /// The Notifications tab: a bell.
     Bell,
-    /// The Notes tab (Meeting notes): a page with a sound wave over two lines of text.
-    Notes,
     /// Another app's message in a notice: a speech bubble.
     Message,
     /// The AI tab: a spark with a small one beside it.
@@ -129,9 +102,6 @@ pub enum Icon {
     Zai,
     MiniMax,
     OpenRouter,
-    /// A padlock: an IELTS level not open yet. (The IELTS tab and its answer
-    /// button use `Mic`, the Record page's microphone.)
-    Lock,
 }
 
 /// A service's mark, for its card on the AI tab and its notices.
@@ -206,12 +176,6 @@ pub fn parts(icon: Icon) -> &'static [Part] {
         ],
         // Two shoe prints. Each outline starts at a corner of its flat bottom:
         // closing in the middle of a curve leaves a tiny segment whose join spikes.
-        Steps => p![
-            s("M5.2 12.5C4.8 11.1 4 9.7 4 7.6C4 4.8 5.5 2.5 7.5 2.5C9.5 2.5 11 4.8 11 7.6C11 9.7 10.2 11.1 9.8 12.5Z"),
-            s("M5.5 15H9.5V15.6A2 2 0 0 1 5.5 15.6Z"),
-            s("M14.2 17C13.8 15.6 13 14.2 13 12.1C13 9.3 14.5 7 16.5 7C18.5 7 20 9.3 20 12.1C20 14.2 19.2 15.6 18.8 17Z"),
-            s("M14.5 19.5H18.5V20.1A2 2 0 0 1 14.5 20.1Z"),
-        ],
         Tray => p![
             s("M4 13l2.4-7.2a1.6 1.6 0 0 1 1.5-1.1h8.2a1.6 1.6 0 0 1 1.5 1.1L20 13"),
             s("M4 13v5a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"),
@@ -234,32 +198,6 @@ pub fn parts(icon: Icon) -> &'static [Part] {
         Clipboard => p![
             s("M9 3.5h6a1 1 0 0 1 1 1V6a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1z"),
             s("M16 5h1.5A1.5 1.5 0 0 1 19 6.5v13a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 19.5v-13A1.5 1.5 0 0 1 6.5 5H8"),
-        ],
-        Copy => p![
-            s("M9.5 8.5h9A1.5 1.5 0 0 1 20 10v9.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 8 19.5V10a1.5 1.5 0 0 1 1.5-1.5z"),
-            s("M16 8.5v-3A1.5 1.5 0 0 0 14.5 4h-9A1.5 1.5 0 0 0 4 5.5V15a1.5 1.5 0 0 0 1.5 1.5H8"),
-        ],
-        Calendar => p![
-            s("M5.5 5h13A1.5 1.5 0 0 1 20 6.5v12a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5v-12A1.5 1.5 0 0 1 5.5 5z"),
-            s("M4 10h16"),
-            s("M8.5 3v4"),
-            s("M15.5 3v4"),
-        ],
-        Clock => p![s(CIRCLE_9), s("M12 7.5V12l3 2")],
-        Cpu => p![
-            s("M7.5 6h9A1.5 1.5 0 0 1 18 7.5v9a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 6 16.5v-9A1.5 1.5 0 0 1 7.5 6z"),
-            s("M10 10h4v4h-4z"),
-            s("M9.5 3v3M14.5 3v3M9.5 18v3M14.5 18v3M3 9.5h3M3 14.5h3M18 9.5h3M18 14.5h3"),
-        ],
-        Memory => p![
-            s("M4 7.5h16a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1z"),
-            s("M7 11v2M10.5 11v2M14 11v2M17.5 11v2"),
-            s("M6 16.5v2M18 16.5v2"),
-        ],
-        Disk => p![
-            s("M4 14l2.5-8A1.5 1.5 0 0 1 8 5h8a1.5 1.5 0 0 1 1.5 1l2.5 8"),
-            s("M4 14h16v4a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18z"),
-            s("M16.5 16.8h.01"),
         ],
         Battery => p![s("M4.5 7h12A1.5 1.5 0 0 1 18 8.5v7a1.5 1.5 0 0 1-1.5 1.5h-12A1.5 1.5 0 0 1 3 15.5v-7A1.5 1.5 0 0 1 4.5 7z"), s("M21 10.5v3")],
         Bolt => p![f("M13.4 2.5L5 13.6h6.2l-1.3 7.9L19 10.4h-6.3z")],
@@ -291,24 +229,6 @@ pub fn parts(icon: Icon) -> &'static [Part] {
         Open => p![s("M14 4h6v6"), s("M20 4l-9 9"), s("M18 14v4.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 4 18.5v-11A1.5 1.5 0 0 1 5.5 6H10")],
         Phone => p![s("M9 2.5h6A2.5 2.5 0 0 1 17.5 5v14a2.5 2.5 0 0 1-2.5 2.5H9A2.5 2.5 0 0 1 6.5 19V5A2.5 2.5 0 0 1 9 2.5z"), s("M11 18.5h2")],
         Eye => p![s("M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12z"), s("M9.2 12a2.8 2.8 0 1 0 5.6 0a2.8 2.8 0 1 0-5.6 0")],
-        MoneyIn => p![s("M12 4v10.5"), s("M7.5 10.5L12 15l4.5-4.5"), s("M5 19.5h14")],
-        MoneyOut => p![s("M12 20V9.5"), s("M7.5 13.5L12 9l4.5 4.5"), s("M5 4.5h14")],
-        Transfer => p![s("M5 9h12.5"), s("M14.5 6l3 3-3 3"), s("M19 15H6.5"), s("M9.5 12l-3 3 3 3")],
-        Card => p![
-            s("M4.5 6.5h15A1.5 1.5 0 0 1 21 8v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 16V8a1.5 1.5 0 0 1 1.5-1.5z"),
-            s("M3 10h18"),
-            s("M6.5 14h4"),
-        ],
-        Wallet => p![
-            s("M4 7.5h14.5A1.5 1.5 0 0 1 20 9v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18z"),
-            s("M4 7.5l10.5-3v3"),
-            s("M15.5 13.5h2"),
-        ],
-        Unlink => p![
-            s("M9.5 14.5l-1.7 1.7a3 3 0 0 1-4.2-4.2l2.2-2.2a3 3 0 0 1 4.2 0"),
-            s("M14.5 9.5l1.7-1.7a3 3 0 0 1 4.2 4.2l-2.2 2.2a3 3 0 0 1-4.2 0"),
-            s("M4 4l16 16"),
-        ],
         Gauge => p![s("M4.6 18.5A8.5 8.5 0 1 1 19.4 18.5"), s("M12 14.5l3.8-4.3"), f("M10.6 14.5a1.4 1.4 0 1 0 2.8 0a1.4 1.4 0 1 0-2.8 0")],
         App => p![
             s("M6.5 4h11A2.5 2.5 0 0 1 20 6.5v11a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 17.5v-11A2.5 2.5 0 0 1 6.5 4z"),
@@ -329,7 +249,6 @@ pub fn parts(icon: Icon) -> &'static [Part] {
             s("M13.5 17h7"),
         ],
         // A circle (r 8) less a second one (r 7) up and to the right: both arcs meet where the circles cross.
-        Moon => p![s("M19.77 13.9A8 8 0 1 1 10.1 4.23A7 7 0 0 0 19.77 13.9Z")],
         Script => p![s("M10 6.5h10"), s("M10 12h10"), s("M10 17.5h6.5"), f("M3.6 9.3v5.4a.8.8 0 0 0 1.2.7l4.3-2.7a.8.8 0 0 0 0-1.4L4.8 8.6a.8.8 0 0 0-1.2.7z")],
         Stop => p![f("M8.2 6.5h7.6a1.7 1.7 0 0 1 1.7 1.7v7.6a1.7 1.7 0 0 1-1.7 1.7H8.2a1.7 1.7 0 0 1-1.7-1.7V8.2a1.7 1.7 0 0 1 1.7-1.7z")],
         Record => p![f("M6.5 12a5.5 5.5 0 1 0 11 0a5.5 5.5 0 1 0-11 0z")],
@@ -346,18 +265,7 @@ pub fn parts(icon: Icon) -> &'static [Part] {
         Camera => p![s("M4 7h9.5A1.5 1.5 0 0 1 15 8.5v7a1.5 1.5 0 0 1-1.5 1.5H4a1.5 1.5 0 0 1-1.5-1.5v-7A1.5 1.5 0 0 1 4 7z"), s("M15 10.5l5-3v9l-5-3")],
         Mic => p![s("M9 6a3 3 0 0 1 6 0v5a3 3 0 0 1-6 0z"), s("M5.5 11a6.5 6.5 0 0 0 13 0"), s("M12 17.5V21")],
         Download => p![s("M12 4v10.5"), s("M7.5 10L12 14.5 16.5 10"), s("M4.5 16v2.5A1.5 1.5 0 0 0 6 20h12a1.5 1.5 0 0 0 1.5-1.5V16")],
-        Stocks => p![s("M3.5 17.5l5.5-5.5 4 4 7.5-7.5"), s("M15 8.5h5.5V14")],
-        Search => p![s("M4.5 10.5a6 6 0 1 0 12 0a6 6 0 1 0-12 0"), s("M15 15l4.5 4.5")],
         Bell => p![s("M6 11a6 6 0 0 1 12 0v4.2l1.6 2.3H4.4L6 15.2z"), s("M10 20.3a2.2 2.2 0 0 0 4 0")],
-        Notes => p![
-            s("M6.5 3h11A1.5 1.5 0 0 1 19 4.5v15a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 19.5v-15A1.5 1.5 0 0 1 6.5 3z"),
-            s("M8.5 8v1.5"),
-            s("M10.75 6.5v4.5"),
-            s("M13 7.25v3"),
-            s("M15.25 8v1.5"),
-            s("M8.5 14.5h7"),
-            s("M8.5 17.5h4.5"),
-        ],
         Message => p![s("M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-8l-4.5 3.5V17H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z")],
         // Four tips joined by sides bowed in toward the middle, drawn from a tip
         // so the closing join is a corner; the small spark is solid.
@@ -376,10 +284,6 @@ pub fn parts(icon: Icon) -> &'static [Part] {
         Zai => p![f(ZAI)],
         MiniMax => p![f(MINIMAX)],
         OpenRouter => p![f(OPENROUTER)],
-        Lock => p![
-            s("M6.5 11h11A1.5 1.5 0 0 1 19 12.5v6a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 18.5v-6A1.5 1.5 0 0 1 6.5 11z"),
-            s("M8 11V8a4 4 0 0 1 8 0v3"),
-        ],
     }
 }
 
@@ -464,19 +368,17 @@ mod tests {
     use super::*;
 
     const ALL: &[Icon] = &[
-        Icon::Play, Icon::Pause, Icon::Next, Icon::Prev, Icon::Music, Icon::Lyrics, Icon::Timer, Icon::Coffee, Icon::Steps,
+        Icon::Play, Icon::Pause, Icon::Next, Icon::Prev, Icon::Music, Icon::Lyrics, Icon::Timer, Icon::Coffee,
         Icon::Tray, Icon::ListChecks, Icon::Check, Icon::CheckCircle, Icon::Circle, Icon::Plus, Icon::Minus,
-        Icon::Close, Icon::Clipboard, Icon::Copy, Icon::Calendar, Icon::Clock, Icon::Cpu, Icon::Memory, Icon::Disk,
+        Icon::Close, Icon::Clipboard,
         Icon::Battery, Icon::Bolt, Icon::Bluetooth, Icon::Headphones, Icon::Volume, Icon::VolumeLow, Icon::VolumeMute,
         Icon::Pin, Icon::PinFill, Icon::Folder, Icon::File, Icon::Trash, Icon::Undo, Icon::Reset,
-        Icon::Sliders, Icon::Open, Icon::Phone, Icon::Eye, Icon::MoneyIn, Icon::MoneyOut, Icon::Transfer, Icon::Card, Icon::Wallet,
-        Icon::Unlink, Icon::Gear,
-        Icon::Gauge, Icon::App, Icon::Windows, Icon::Addons, Icon::Moon, Icon::Stop, Icon::Script, Icon::Record, Icon::Download,
-        Icon::Stocks, Icon::Search,
-        Icon::Recorder, Icon::Screen, Icon::AppWindow, Icon::Area, Icon::Camera, Icon::Mic, Icon::Bell, Icon::Notes, Icon::Message,
+        Icon::Sliders, Icon::Open, Icon::Phone, Icon::Eye,
+        Icon::Gear,
+        Icon::Gauge, Icon::App, Icon::Windows, Icon::Addons, Icon::Stop, Icon::Script, Icon::Record, Icon::Download,
+        Icon::Recorder, Icon::Screen, Icon::AppWindow, Icon::Area, Icon::Camera, Icon::Mic, Icon::Bell, Icon::Message,
         Icon::Ai, Icon::OpenAi, Icon::Claude, Icon::OpenCode, Icon::Gemini, Icon::Antigravity, Icon::Cursor, Icon::Copilot, Icon::Kimi, Icon::Zai,
         Icon::MiniMax, Icon::OpenRouter,
-        Icon::Lock,
     ];
 
     #[test]

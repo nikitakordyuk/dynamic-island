@@ -2074,12 +2074,7 @@ impl<'a> Canvas<'a> {
         }
     }
 
-    pub fn reset_transform(&mut self) {
-        unsafe { self.g.rt.SetTransform(&Matrix3x2::identity()) };
-    }
-
-    /// The current transform (pair with [`Canvas::restore_transform`]
-    /// instead of `reset_transform`, which would also drop outer transforms).
+    /// The current transform (pair with [`Canvas::restore_transform`]).
     pub fn save_transform(&self) -> Matrix3x2 {
         let mut m = Matrix3x2::identity();
         unsafe { self.g.rt.GetTransform(&mut m) };

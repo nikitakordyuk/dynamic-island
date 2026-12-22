@@ -3,12 +3,19 @@
 //! - Settings + data: `%APPDATA%\Poni\` (roams with the user profile)
 //! - Cache + log:     `%LOCALAPPDATA%\Poni\`
 //!
-//! `PONI_HOME` overrides both (used by `--selftest` to stay isolated).
+//! `PONI_HOME` overrides both (used by `--selftest` to stay isolated, and to
+//! run a build beside the installed island, for measuring it).
 
 use std::path::PathBuf;
 
 fn home_override() -> Option<PathBuf> {
     std::env::var_os("PONI_HOME").map(PathBuf::from)
+}
+
+/// This copy keeps its files in a home of its own (`PONI_HOME`), so it may run
+/// beside the installed island and leaves what that one owns alone.
+pub fn has_own_home() -> bool {
+    home_override().is_some()
 }
 
 fn env_dir(var: &str) -> PathBuf {

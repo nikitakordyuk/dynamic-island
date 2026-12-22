@@ -564,6 +564,57 @@ fn system_readings(p: crate::services::sysmon::Probe) -> (bool, String) {
 
 
 
+/// What is copied on the Clipboard page (made up: the self-test never reads
+/// the clipboard).
+fn seed_clipboard(st: &mut AppState, scene: Scene) {
+    use poni_core::clip_history::{Content, Picture};
+    st.clips.clear();
+    st.clip_thumbs.clear();
+    st.ui.clipboard = Default::default();
+    if scene != Scene::Page(PageKind::Clipboard) {
+        return;
+    }
+    let now = st.now;
+    let text = |s: &str| Content::Text(s.into());
+    let long = "The meeting moved to Thursday. Could you bring the printed plans and the two samples from the shop, please?";
+    st.clips.add(text("one more, below the edge"), now - 9000.0);
+    st.clips.add(text("Kyiv, Khreshchatyk St, 22"), now - 7300.0);
+    st.clips.add(text("fn main() {\n    let island = Island::new();\n    island.run();\n}"), now - 1500.0);
+    st.clips.add(text(long), now - 640.0);
+    let picture = Picture { png: vec![1], w: 1920, h: 1080, thumb_bytes: 0 };
+    if let Some(id) = st.clips.add(Content::Picture(picture.into()), now - 130.0) {
+        let (w, h) = (96u32, 54u32);
+        let px = (0..w * h).flat_map(|i| [(i % w * 2) as u8, 120, (i / w * 4) as u8, 255]).collect();
+        st.clip_thumbs.insert(id, crate::gfx::ImageData::new(w, h, px));
+    }
+    if let Some(id) = st.clips.add(text("https://github.com/rust-lang/rust"), now - 8.0) {
+        st.ui.clipboard.put = Some((id, true, now + 3600.0));
+    }
+}
+
+/// Which marks a scene shows, and on what.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MarkScene {
+    /// The clock and a microphone.
+    Mic,
+    Both,
+    /// Both beside a song.
+    Music,
+    /// The Hidden idle look: the marks alone.
+    Hidden,
+    /// The open island's line.
+    Open,
+}
+
+fn seed_marks(st: &mut AppState, scene: Scene) {
+    let Scene::Marks(k) = scene else {
+        st.capture = Default::default();
+        return;
+    };
+    st.capture.mic = vec!["Discord".into(), "Google Chrome".into()];
+    st.capture.cam = if k == MarkScene::Mic { vec![] } else { vec!["Google Chrome".into()] };
+}
+
 /// The WhatsApp message in the Notifications scenes (made up: the self-test
 /// reads no notifications).
 fn sample_message() -> poni_core::notifications::Seen {
@@ -582,7 +633,6 @@ fn seed_notifications(st: &mut AppState, scene: Scene) {
     use crate::state::NotifyAccess;
     st.notify_access = match scene {
         Scene::NotifyAsk => NotifyAccess::Ask,
-        Scene::NotifyNoPackage => NotifyAccess::NoPackage,
         Scene::Page(PageKind::Notifications) | Scene::MessageNotice | Scene::MessageHidden => NotifyAccess::Allowed,
         _ => NotifyAccess::Unknown,
     };
@@ -869,15 +919,17 @@ enum Scene {
     ClaudeAsk(AskScene),
     /// The music page with its list of output devices open.
     MediaOutputs,
-    /// Notifications (the Store copy): a WhatsApp message on the closed island...
+    /// Notifications: a WhatsApp message on the closed island...
     MessageNotice,
     /// ...with "Message text" switched off: it waits for Show.
     MessageHidden,
     /// The Notifications page before Windows was asked: Allow, no apps yet.
     NotifyAsk,
-    /// The Notifications page when Windows says this copy has no package (the
-    /// download offers no Notifications, so only a broken Store copy says it).
-    NotifyNoPackage,
+    /// The Clipboard page before anything was copied (`Page(Clipboard)` has
+    /// texts and a picture).
+    ClipboardEmpty,
+    /// A microphone and/or a camera in use, on the closed island at rest...
+    Marks(MarkScene),
     /// The AI tab on made-up readings, as the page's picture shows it
     /// (`pages::usage::picture`): its plans, troubles, nothing found, ...
     Ai(AiPicture),
@@ -888,7 +940,7 @@ enum Scene {
     /// Settings with Focus and Tasks taken off the tab row: their chips
     /// struck through, the header's row without them.
     SettingsTabs,
-    /// Settings in the Store copy: Notifications' chip beside the island's
+    /// Settings with Notifications on: its chip beside the island's
     /// own pages, on as everyone's starts, and its bell in the header's row.
     SettingsTabsStore,
     /// A song playing on the closed island, which a real press, a move
@@ -1063,14 +1115,20 @@ const SCENES: &[Scene] = &[
     Scene::ClaudeAsk(AskScene::Always),
     Scene::ClaudeAsk(AskScene::Long),
     Scene::ClaudeAsk(AskScene::Edit),
-    // Notifications (the Store copy): a message on the closed island (shown,
-    // and waiting for Show), then its page once Windows allows it, before
-    // Windows was asked, and with no package.
+    // The Clipboard page, and the marks of a microphone and a camera in use.
+    Scene::Page(PageKind::Clipboard),
+    Scene::ClipboardEmpty,
+    Scene::Marks(MarkScene::Mic),
+    Scene::Marks(MarkScene::Both),
+    Scene::Marks(MarkScene::Music),
+    Scene::Marks(MarkScene::Hidden),
+    Scene::Marks(MarkScene::Open),
+    // Notifications: a message on the closed island (shown, and waiting for
+    // Show), then its page once Windows allows it and before it was asked.
     Scene::MessageNotice,
     Scene::MessageHidden,
     Scene::Page(PageKind::Notifications),
     Scene::NotifyAsk,
-    Scene::NotifyNoPackage,
     // The AI tab after Focus, in every picture the page has
     // (`AiPicture::ALL`): plans, troubles, nothing found, the first look,
     // the Services list and a key being typed there.
@@ -1086,8 +1144,8 @@ const SCENES: &[Scene] = &[
     // The IELTS add-on: signed out, the ladder, Oyen talking, an answer
     // recording, Part 2's card, the result and a blocked microphone, all
     // made up (`ielts::Coach::sample`).
-    // Settings' tabs row with two of the island's pages off the row, then in
-    // the Store copy, with Notifications' chip.
+    // Settings' tabs row with two of the island's pages off the row, then
+    // with Notifications' chip.
     Scene::SettingsTabs,
     Scene::SettingsTabsStore,
     // Meeting notes: the page before a meeting (the notes saved last), Oyen
@@ -1177,7 +1235,8 @@ impl Scene {
             Scene::MessageNotice => "message-notice".into(),
             Scene::MessageHidden => "message-hidden-notice".into(),
             Scene::NotifyAsk => "page-notifications-ask".into(),
-            Scene::NotifyNoPackage => "page-notifications-download".into(),
+            Scene::ClipboardEmpty => "page-clipboard-empty".into(),
+            Scene::Marks(k) => format!("marks-{}", format!("{k:?}").to_lowercase()),
             // "page-ai", "page-ai-troubles", ...: the page's own names.
             Scene::Ai(p) => p.name().into(),
             Scene::AiNotice => "ai-notice".into(),
@@ -1213,7 +1272,9 @@ impl Scene {
             Scene::RecordLive => Some(PageKind::Record),
             Scene::AddonsRecorder | Scene::AddonsDownloader => Some(PageKind::Addons),
             Scene::DownloadsEmpty => Some(PageKind::Downloads),
-            Scene::NotifyAsk | Scene::NotifyNoPackage => Some(PageKind::Notifications),
+            Scene::NotifyAsk => Some(PageKind::Notifications),
+            Scene::ClipboardEmpty => Some(PageKind::Clipboard),
+            Scene::Marks(MarkScene::Open) => Some(PageKind::Media),
             Scene::Ai(_) => Some(PageKind::Ai),
             Scene::IslandOpenAtEdge => Some(PageKind::Media),
             _ => None,
@@ -1284,7 +1345,7 @@ impl Scene {
     }
 
     fn media_playing(self) -> bool {
-        matches!(self, Scene::Media | Scene::MediaTimer | Scene::MediaLyric | Scene::AsideLyric | Scene::AsidePeek | Scene::IslandDrag) || self.expanded()
+        matches!(self, Scene::Marks(MarkScene::Music) | Scene::Media | Scene::MediaTimer | Scene::MediaLyric | Scene::AsideLyric | Scene::AsidePeek | Scene::IslandDrag) || self.expanded()
     }
 
     /// The island is off the middle of the screen.
@@ -1826,9 +1887,10 @@ const SCROLL_FROM_S: f64 = 65.0;
 const SCROLL_PREROLL_S: f64 = 1.0;
 const SCROLL_FILM_S: f64 = 1.3;
 
-/// Whether a run limited to `only` (PONI_SELFTEST_ONLY) takes `scene`.
+/// Whether a run limited to `only` (PONI_SELFTEST_ONLY: parts of names, with
+/// commas between) takes `scene`.
 fn wanted(only: &Option<String>, scene: Scene) -> bool {
-    only.as_ref().is_none_or(|o| scene.name().contains(o.as_str()))
+    only.as_ref().is_none_or(|o| o.split(',').any(|p| scene.name().contains(p.trim())))
 }
 
 impl SelfTest {
@@ -2009,8 +2071,7 @@ impl SelfTest {
             Err(d) => (false, d),
         };
         self.checks.push(check("start-with-windows", ok, detail));
-        // Notifications: the download says it needs the Store copy; inside
-        // the package Windows' listener must answer (CI's Store job checks).
+        // Notifications: Windows' listener must answer.
         let (ok, detail) = match crate::services::notifications::describe() {
             Ok(d) => (true, d),
             Err(d) => (false, d),
@@ -2585,6 +2646,7 @@ impl SelfTest {
         let now = clock::mono();
         let st = &mut app.st;
         st.settings.idle_style = match scene {
+            Scene::Marks(MarkScene::Hidden) => IdleStyle::Hidden,
             Scene::IdleEyes => IdleStyle::Eyes,
             Scene::IdleStatus => IdleStyle::Status,
             _ => IdleStyle::Clock,
@@ -2712,11 +2774,13 @@ impl SelfTest {
         st.addons.insert(SCRIPT_READER.id, if script { AddonStatus::Ready } else { AddonStatus::Off });
         // System (an add-on, off by default): on for its own pages' scenes only.
         let system = scene.page() == Some(PageKind::System);
-        // Notifications (on by default, but only in the Store copy: the self-test
-        // runs the download): as the Store copy for its page, its notices and
-        // the Settings scene with its chip.
+        // Notifications (on by default): only for its page, its notices and
+        // the Settings scene with its chip, so the other pictures keep their tabs.
         st.notify_can = scene.page() == Some(PageKind::Notifications) || matches!(scene, Scene::MessageNotice | Scene::MessageHidden | Scene::SettingsTabsStore);
-        for (id, on) in [(SYSTEM.id, system)] {
+        let clipboard = scene.page() == Some(PageKind::Clipboard);
+        seed_clipboard(st, scene);
+        seed_marks(st, scene);
+        for (id, on) in [(SYSTEM.id, system), (poni_core::addons::CLIPBOARD.id, clipboard)] {
             st.settings.set_addon(id, on);
             st.addons.insert(id, if on { AddonStatus::Ready } else { AddonStatus::Off });
         }

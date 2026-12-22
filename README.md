@@ -70,7 +70,15 @@ This isn't AirDrop. An iPhone only AirDrops over Apple's own Wi-Fi link (AWDL), 
 
 ### Notifications
 
-In the Microsoft Store copy, other apps' notifications show on the island: a WhatsApp or Telegram message, or your phone's through Phone Link, shows who it's from and the message for 8 seconds, and **Open** (or a click on it) opens the app. It's on from the start, with a **Notifications** tab: every app that has sent a notification since, each with a switch (WhatsApp, Telegram and Phone Link start on, the rest off), and **Who it's from** and **Message text** switches (off, they wait for **Show**, like a Money in notice). Nothing is read until you press **Allow** on the tab and say yes to Windows' question, and you can take it back in Windows Settings > Privacy & security > Notifications. Windows lets only an app installed as a package read notifications, so the download from GitHub has no Notifications. Nothing is sent anywhere or written down: Windows keeps its own list, as always. In Telegram Desktop, turn on Settings > Notifications and Sounds > Use Windows notifications. To switch it off, tap **Notifications** beside **Tabs** in Settings (or under **Tabs** in **Advanced settings**): there's no tab then, and nothing listens.
+Other apps' notifications show on the island: a WhatsApp or Telegram message, or your phone's through Phone Link, shows who it's from and the message for 8 seconds, and **Open** (or a click on it) opens the app. There is a **Notifications** tab from the start: every app that has sent a notification since, each with a switch (WhatsApp, Telegram and Phone Link start on, the rest off), and **Who it's from** and **Message text** switches (off, they wait for **Show**). Nothing is read until Windows allows it: press **Allow** on the tab if it asks; Windows Settings > Privacy & security > Notifications takes it back. While Windows' Do not disturb is on, the island shows none either. Nothing is sent anywhere or written down: Windows keeps its own list, as always. In Telegram Desktop, turn on Settings > Notifications and Sounds > Use Windows notifications. To switch it off, tap **Notifications** beside **Tabs** in Settings: there's no tab then, and nothing listens.
+
+### Clipboard
+
+Switch on **Clipboard** in the "+" tab, and its tab lists the last 30 texts and pictures you copied. Click one and it's back on the clipboard, ready for Ctrl+V; the × removes it, **Clear** removes all. Texts come back plain, without their bold or links. Copies that a password manager marks as private are left out, and so are texts over 1 MB. The list is kept in memory only: it's gone when the island closes or you switch Clipboard off.
+
+### Microphone and camera
+
+While a program uses a microphone, the island carries an orange mark with a microphone; while one uses a camera, a green one with a camera. Open the island to see which programs. A mark can only show while such a device is connected. Settings > Pop-ups > While in use switches each off.
 
 ### Sound output
 

@@ -31,10 +31,10 @@ use windows::Win32::Foundation::{
 };
 use windows::Win32::Graphics::Gdi::{DeleteObject, HBITMAP, HPALETTE};
 use windows::Win32::Graphics::Imaging::*;
-use windows::Win32::System::Com::StructuredStorage::IPropertyBag2;
+use windows::Win32::System::Com::StructuredStorage::{CreateStreamOnHGlobal, IPropertyBag2};
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
-    COINIT_MULTITHREADED,
+    COINIT_MULTITHREADED, STREAM_SEEK_END, STREAM_SEEK_SET,
 };
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::Shell::{
@@ -210,6 +210,137 @@ unsafe fn to_pbgra(factory: &IWICImagingFactory, src: &IWICBitmapSource, size: (
     let mut pixels = vec![0u8; len as usize];
     cur.CopyPixels(std::ptr::null(), stride, &mut pixels)?;
     Ok(pixels)
+}
+
+// ---------------------------------------------------------------- clipboard pictures
+
+/// A picture for the clipboard history: as PNG, with its size and a thumbnail.
+pub struct Kept {
+    pub png: Vec<u8>,
+    pub w: u32,
+    pub h: u32,
+    pub thumb: Image,
+}
+
+/// The most pixels a kept picture may have.
+const KEEP_PIXELS: u64 = 40_000_000;
+
+/// Make a copied picture ready to keep. `bytes` is a PNG (`png`: kept as it
+/// is) or any other image file, encoded to PNG here. `thumb_px`: the
+/// thumbnail's shorter side.
+pub fn keep(bytes: Vec<u8>, png: bool, thumb_px: u32) -> Result<Kept, String> {
+    let _com = ComInit::new(COINIT_MULTITHREADED);
+    let factory = wic_factory().map_err(|e| format!("WIC unavailable: {e}"))?;
+    unsafe {
+        let (w, h, thumb, made) = (|| -> WinResult<_> {
+            let stream = factory.CreateStream()?;
+            stream.InitializeFromMemory(&bytes)?;
+            let decoder = factory.CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand)?;
+            let source: IWICBitmapSource = decoder.GetFrame(0)?.cast()?;
+            let (w, h) = source_size(&source)?;
+            if u64::from(w) * u64::from(h) > KEEP_PIXELS {
+                return Err(E_INVALIDARG.into());
+            }
+            let (tw, th) = cover(w, h, thumb_px);
+            // (A long strip's thumbnail stays a thumbnail.)
+            let (tw, th) = fit_within(tw, th, thumb_px * 4);
+            let thumb = ImageData::new(tw, th, to_pbgra(&factory, &source, (w, h), (tw, th))?);
+            let made = if png { None } else { Some(png_of(&factory, &source, w, h)?) };
+            Ok((w, h, thumb, made))
+        })()
+        .map_err(|e| format!("unreadable picture: {e}"))?;
+        Ok(Kept { png: made.unwrap_or(bytes), w, h, thumb })
+    }
+}
+
+/// `src` as a PNG file in memory.
+unsafe fn png_of(factory: &IWICImagingFactory, src: &IWICBitmapSource, w: u32, h: u32) -> WinResult<Vec<u8>> {
+    let mem = CreateStreamOnHGlobal(None, true)?;
+    let encoder = factory.CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null())?;
+    encoder.Initialize(&mem, WICBitmapEncoderNoCache)?;
+    let mut frame: Option<IWICBitmapFrameEncode> = None;
+    let mut props: Option<IPropertyBag2> = None;
+    encoder.CreateNewFrame(&mut frame, &mut props)?;
+    let frame = frame.ok_or(windows::core::Error::from(E_FAIL))?;
+    frame.Initialize(props.as_ref())?;
+    frame.SetSize(w, h)?;
+    // A copied bitmap has no see-through parts (its fourth byte means nothing).
+    let mut fmt = GUID_WICPixelFormat24bppBGR;
+    frame.SetPixelFormat(&mut fmt)?;
+    frame.WriteSource(src, std::ptr::null())?;
+    frame.Commit()?;
+    encoder.Commit()?;
+    let mut size = 0u64;
+    mem.Seek(0, STREAM_SEEK_END, Some(&mut size))?;
+    mem.Seek(0, STREAM_SEEK_SET, None)?;
+    let mut out = vec![0u8; size as usize];
+    let mut read = 0u32;
+    mem.Read(out.as_mut_ptr().cast(), out.len() as u32, Some(&mut read)).ok()?;
+    out.truncate(read as usize);
+    Ok(out)
+}
+
+/// A clipboard bitmap (`CF_DIB`) as the BMP file WIC reads: the same bytes
+/// behind a file header that says where the pixels start.
+pub fn dib_to_bmp(dib: &[u8]) -> Option<Vec<u8>> {
+    let u32_at = |i: usize| dib.get(i..i + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+    let u16_at = |i: usize| dib.get(i..i + 2).map(|b| u16::from_le_bytes([b[0], b[1]]));
+    let header = u32_at(0)?;
+    if header < 40 {
+        return None;
+    }
+    let (bits, compression, used) = (u16_at(14)?, u32_at(16)?, u32_at(32)?);
+    // Colour masks follow the short header only (3 = three masks, 6 = four).
+    let masks = match (header, compression) {
+        (40, 3) => 12,
+        (40, 6) => 16,
+        _ => 0,
+    };
+    let palette = if used > 0 { used } else if bits <= 8 { 1 << bits } else { 0 };
+    let pixels = 14u32.checked_add(header)?.checked_add(masks)?.checked_add(palette.checked_mul(4)?)?;
+    let size = u32::try_from(dib.len() + 14).ok().filter(|&n| n > pixels)?;
+    let mut bmp = Vec::with_capacity(size as usize);
+    bmp.extend_from_slice(b"BM");
+    bmp.extend_from_slice(&size.to_le_bytes());
+    bmp.extend_from_slice(&[0; 4]);
+    bmp.extend_from_slice(&pixels.to_le_bytes());
+    bmp.extend_from_slice(dib);
+    Some(bmp)
+}
+
+/// A PNG as a clipboard bitmap (`CF_DIB`, 32 bits, bottom row first).
+/// See-through parts come out over white: the format has no place for them.
+pub fn png_to_dib(png: &[u8]) -> Result<Vec<u8>, String> {
+    let _com = ComInit::new(COINIT_MULTITHREADED);
+    let factory = wic_factory().map_err(|e| format!("WIC unavailable: {e}"))?;
+    let (w, h, px) = unsafe {
+        (|| -> WinResult<_> {
+            let stream = factory.CreateStream()?;
+            stream.InitializeFromMemory(png)?;
+            let decoder = factory.CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand)?;
+            let source: IWICBitmapSource = decoder.GetFrame(0)?.cast()?;
+            let (w, h) = source_size(&source)?;
+            Ok((w, h, to_pbgra(&factory, &source, (w, h), (w, h))?))
+        })()
+        .map_err(|e| format!("unreadable picture: {e}"))?
+    };
+    let mut dib = Vec::with_capacity(40 + px.len());
+    for v in [40, w, h] {
+        dib.extend_from_slice(&v.to_le_bytes());
+    }
+    dib.extend_from_slice(&1u16.to_le_bytes());
+    dib.extend_from_slice(&32u16.to_le_bytes());
+    for v in [0, px.len() as u32, 0, 0, 0, 0] {
+        dib.extend_from_slice(&u32::to_le_bytes(v));
+    }
+    for row in px.chunks_exact(w as usize * 4).rev() {
+        for p in row.chunks_exact(4) {
+            // Premultiplied: adding what the alpha lacks puts it over white.
+            let white = 255 - p[3];
+            dib.extend_from_slice(&[p[0].saturating_add(white), p[1].saturating_add(white), p[2].saturating_add(white), 0]);
+        }
+    }
+    Ok(dib)
 }
 
 // ---------------------------------------------------------------- PNG export

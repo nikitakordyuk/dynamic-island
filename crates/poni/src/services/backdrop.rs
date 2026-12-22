@@ -6,8 +6,15 @@
 //! Desktop Duplication). The island window is left out of screen capture
 //! (`window::exclude_from_capture`), so the copy shows what's under it, never
 //! the island itself. Windows hands over a frame only when the desktop
-//! changed; the thread copies the window's rectangle and, when those pixels
-//! really differ from the last copy, keeps them and wakes the UI thread.
+//! changed; the thread has the GPU copy the window's rectangle and, when the
+//! pixels under the island itself really differ from the last copy, reads them
+//! all and wakes the UI thread.
+//!
+//! The island's own frames count as desktop changes too (the equalizer's, near
+//! 60 a second), and change nothing in the copy. After a few such frames in a
+//! row the pixels are looked at every [`QUIET_CHECK`] only; the first real
+//! change brings back every frame, so a video or a scroll under the glass
+//! stays as smooth as it is.
 //!
 //! The copy stays in memory and is overwritten each time: never saved, never
 //! logged, never sent. Interruptions (the secure desktop of a UAC prompt, a
@@ -60,10 +67,19 @@ struct Shared {
     /// Bumped when the rectangle moves: the thread starts a fresh duplication,
     /// which hands over the whole screen at once.
     rect_gen: AtomicU64,
+    /// The part of the window the glass shows now, in window pixels: only a
+    /// change in here is worth a new copy.
+    watch: Mutex<RECT>,
     latest: Mutex<Option<Arc<Frame>>>,
     generation: AtomicU64,
     status: Mutex<Status>,
     stop: AtomicBool,
+}
+
+impl Shared {
+    fn watched(&self) -> RECT {
+        *self.watch.lock().unwrap_or_else(|p| p.into_inner())
+    }
 }
 
 pub struct Backdrop {
@@ -78,6 +94,7 @@ impl Backdrop {
         let shared = Arc::new(Shared {
             rect: Mutex::new(rect),
             rect_gen: AtomicU64::new(0),
+            watch: Mutex::new(RECT { left: 0, top: 0, right: rect.right - rect.left, bottom: rect.bottom - rect.top }),
             latest: Mutex::new(None),
             generation: AtomicU64::new(0),
             status: Mutex::new(Status::Starting),
@@ -113,6 +130,21 @@ impl Backdrop {
         }
     }
 
+    /// The part of the window the glass shows (window pixels). When it grows,
+    /// the next desktop frame (the island's own, as it grows) brings a copy
+    /// with whatever changed outside the old part meanwhile.
+    pub fn set_watch(&self, area: RECT) {
+        *self.shared.watch.lock().unwrap_or_else(|p| p.into_inner()) = area;
+        self.wake();
+    }
+
+    /// End the thread's pause between two looks.
+    fn wake(&self) {
+        if let Some(t) = &self.thread {
+            t.thread().unpark();
+        }
+    }
+
     pub fn status(&self) -> Status {
         self.shared.status.lock().unwrap_or_else(|p| p.into_inner()).clone()
     }
@@ -131,6 +163,7 @@ impl Backdrop {
 impl Drop for Backdrop {
     fn drop(&mut self) {
         self.shared.stop.store(true, Ordering::Relaxed);
+        self.wake();
         if let Some(t) = self.thread.take() {
             // The thread wakes at least every 250 ms (frame wait timeout).
             let _ = t.join();
@@ -285,6 +318,36 @@ unsafe fn frame_touches(dup: &IDXGIOutputDuplication, meta: u32, area: &RECT, mo
     dirty[..(used as usize / rect_size).min(dirty.len())].iter().any(|d| overlaps(d, area))
 }
 
+/// This many desktop frames in a row that changed nothing under the island...
+const QUIET_AFTER: u32 = 8;
+/// ...and its pixels are looked at this often, until something does change.
+const QUIET_CHECK: Duration = Duration::from_millis(40);
+
+/// When to take the next desktop frame: at once while the pixels change, every
+/// [`QUIET_CHECK`] after [`QUIET_AFTER`] frames that changed nothing. Windows
+/// adds up what changed meanwhile, so a frame left waiting loses nothing.
+#[derive(Default)]
+struct Pace {
+    /// Frames in a row that changed nothing.
+    same: u32,
+    looked: Option<Instant>,
+}
+
+impl Pace {
+    /// How long until the next look (zero: now).
+    fn wait(&self, now: Instant) -> Duration {
+        match self.looked {
+            Some(at) if self.same >= QUIET_AFTER => (at + QUIET_CHECK).saturating_duration_since(now),
+            _ => Duration::ZERO,
+        }
+    }
+
+    fn looked(&mut self, now: Instant, changed: bool) {
+        self.looked = Some(now);
+        self.same = if changed { 0 } else { self.same.saturating_add(1) };
+    }
+}
+
 /// Interruptions are waited out with a growing pause; a display that never
 /// once let itself be copied gives up after this long.
 const NEVER_WORKED: Duration = Duration::from_secs(10);
@@ -398,6 +461,9 @@ fn run(s: &Shared, sink: &EventSink, monitor: isize) -> std::result::Result<(), 
             let ddesc = dup.GetDesc();
             let (ow, oh) = (ddesc.ModeDesc.Width as i32, ddesc.ModeDesc.Height as i32);
             let mut fresh = true; // a new duplication starts with the whole screen
+            let mut pace = Pace::default();
+            // The part of the window the last look covered.
+            let mut seen = RECT::default();
             loop {
                 if s.stop.load(Ordering::Relaxed) {
                     return Ok(());
@@ -405,11 +471,44 @@ fn run(s: &Shared, sink: &EventSink, monitor: isize) -> std::result::Result<(), 
                 if s.rect_gen.load(Ordering::Relaxed) != rect_gen {
                     continue 'dup;
                 }
+                // (Woken early when the island grows or the copy stops.)
+                let pause = pace.wait(Instant::now());
+                if !pause.is_zero() && within(&s.watched(), &seen) {
+                    std::thread::park_timeout(pause);
+                    continue;
+                }
+                let rect = *s.rect.lock().unwrap_or_else(|p| p.into_inner());
+                let area = local(rect, origin, ow, oh);
+                let (w, h) = (rect.right - rect.left, rect.bottom - rect.top);
+                let mut unread = false;
                 let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
                 let mut res: Option<IDXGIResource> = None;
                 match dup.AcquireNextFrame(250, &mut info, &mut res) {
-                    Ok(()) => {}
-                    Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => continue,
+                    Ok(()) => {
+                        let wanted = w > 0 && h > 0 && area.right > area.left && area.bottom > area.top
+                            && info.LastPresentTime != 0
+                            && (fresh || frame_touches(&dup, info.TotalMetadataBufferSize, &area, &mut moves, &mut dirty));
+                        if wanted {
+                            if let Some(tex) = res.as_ref().and_then(|r| r.cast::<ID3D11Texture2D>().ok()) {
+                                let mut tdesc = D3D11_TEXTURE2D_DESC::default();
+                                tex.GetDesc(&mut tdesc);
+                                if tdesc.Format != DXGI_FORMAT_B8G8R8A8_UNORM && tdesc.Format != DXGI_FORMAT_R16G16B16A16_FLOAT {
+                                    let _ = dup.ReleaseFrame();
+                                    return Err(format!("the display sends {:?} pixels", tdesc.Format));
+                                }
+                                match copy_area(&dev, &ctx, &tex, tdesc.Format, &mut staging, area, rect, origin) {
+                                    Ok(()) => {
+                                        unread = true;
+                                        fresh = false;
+                                    }
+                                    Err(e) => crate::pwarn!("glass: copying the screen failed ({e})"),
+                                }
+                            }
+                        }
+                        let _ = dup.ReleaseFrame();
+                        tries = 0;
+                    }
+                    Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => {}
                     Err(e) => {
                         // Lost (desktop switch, mode change) or the GPU was reset:
                         // start over from the display, after a pause.
@@ -422,72 +521,81 @@ fn run(s: &Shared, sink: &EventSink, monitor: isize) -> std::result::Result<(), 
                         continue 'dup;
                     }
                 }
-                let rect = *s.rect.lock().unwrap_or_else(|p| p.into_inner());
-                let area = local(rect, origin, ow, oh);
-                let (w, h) = (rect.right - rect.left, rect.bottom - rect.top);
-                let wanted = w > 0 && h > 0 && area.right > area.left && area.bottom > area.top
-                    && info.LastPresentTime != 0
-                    && (fresh || frame_touches(&dup, info.TotalMetadataBufferSize, &area, &mut moves, &mut dirty));
-                let mut copied = None;
-                if wanted {
-                    if let Some(tex) = res.as_ref().and_then(|r| r.cast::<ID3D11Texture2D>().ok()) {
-                        let mut tdesc = D3D11_TEXTURE2D_DESC::default();
-                        tex.GetDesc(&mut tdesc);
-                        let half = tdesc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT;
-                        if tdesc.Format != DXGI_FORMAT_B8G8R8A8_UNORM && !half {
-                            let _ = dup.ReleaseFrame();
-                            return Err(format!("the display sends {:?} pixels", tdesc.Format));
-                        }
-                        let convert = if half { to_srgb.as_ref() } else { None };
-                        match copy_area(&dev, &ctx, &tex, tdesc.Format, convert, &mut staging, area, rect, origin, w, h) {
-                            Ok(px) => copied = Some(px),
-                            Err(e) => crate::pwarn!("glass: copying the screen failed ({e})"),
-                        }
-                    }
+                if fresh {
+                    // Whatever the texture holds is from before this duplication.
+                    continue;
                 }
-                let _ = dup.ReleaseFrame();
-                tries = 0;
-                if let Some(px) = copied {
-                    fresh = false;
-                    // Dirty rectangles also cover redraws that changed nothing.
-                    let same = last.as_ref().is_some_and(|l| l.w == w && l.h == h && l.left == rect.left && l.top == rect.top && l.px == px);
-                    if !same {
-                        let generation = s.generation.load(Ordering::Relaxed) + 1;
-                        let f = Arc::new(Frame { w, h, px, left: rect.left, top: rect.top, generation });
-                        *s.latest.lock().unwrap_or_else(|p| p.into_inner()) = Some(f.clone());
-                        s.generation.store(generation, Ordering::Release);
-                        last = Some(f);
-                        if !announced {
-                            announced = true;
-                            *s.status.lock().unwrap_or_else(|p| p.into_inner()) = Status::Running;
-                            let mode = if hdr { format!(", HDR, SDR white {:.0} nits", white * 80.0) } else { String::new() };
-                            crate::pinfo!("glass: screen copy on ({name}, {ow}x{oh}{mode}, window {w}x{h} px)");
-                        }
-                        sink.send(AppEvent::Backdrop);
+                // The glass shows more than it did (the island grew): what
+                // changed out there since the last copy is due at once.
+                let watched = s.watched();
+                let grew = !within(&watched, &seen);
+                let Some((st, .., format)) = staging.as_ref().filter(|st| st.1 == w && st.2 == h) else { continue };
+                if !grew && !unread {
+                    continue;
+                }
+                let mut read = Reader { ctx: &ctx, st, w, h, to_srgb: (*format == DXGI_FORMAT_R16G16B16A16_FLOAT).then_some(to_srgb.as_ref()).flatten() };
+                let before = last.as_deref().filter(|l| l.w == w && l.h == h && l.left == rect.left && l.top == rect.top);
+                // Frames also come for redraws that changed nothing.
+                let px = match read.changed(before, clip(watched, w, h)) {
+                    Ok(px) => px,
+                    Err(e) => {
+                        crate::pwarn!("glass: reading the screen copy failed ({e})");
+                        continue;
                     }
+                };
+                seen = watched;
+                pace.looked(Instant::now(), px.is_some());
+                if let Some(px) = px {
+                    let generation = s.generation.load(Ordering::Relaxed) + 1;
+                    let f = Arc::new(Frame { w, h, px, left: rect.left, top: rect.top, generation });
+                    *s.latest.lock().unwrap_or_else(|p| p.into_inner()) = Some(f.clone());
+                    s.generation.store(generation, Ordering::Release);
+                    last = Some(f);
+                    if !announced {
+                        announced = true;
+                        *s.status.lock().unwrap_or_else(|p| p.into_inner()) = Status::Running;
+                        let mode = if hdr { format!(", HDR, SDR white {:.0} nits", white * 80.0) } else { String::new() };
+                        crate::pinfo!("glass: screen copy on ({name}, {ow}x{oh}{mode}, window {w}x{h} px)");
+                    }
+                    sink.send(AppEvent::Backdrop);
                 }
             }
         }
     }
 }
 
-/// Copy the window's rectangle out of the desktop image (8-bit BGRA, or half
-/// floats mapped through `to_srgb`) into memory as 8-bit BGRA. (The window
-/// sits on this display; a part off it would keep an older copy.)
+/// `r` inside a `w`×`h` picture.
+fn clip(r: RECT, w: i32, h: i32) -> RECT {
+    local(r, (0, 0), w, h)
+}
+
+/// All of `a` lies in `b` (an empty `a` always does).
+fn within(a: &RECT, b: &RECT) -> bool {
+    a.left >= a.right || a.top >= a.bottom || (a.left >= b.left && a.top >= b.top && a.right <= b.right && a.bottom <= b.bottom)
+}
+
+/// Whether two rows of BGRA pixels show the same colours. The desktop's alpha
+/// means nothing.
+fn same_colors(a: &[u8], b: &[u8]) -> bool {
+    let differ = a.chunks_exact(4).zip(b.chunks_exact(4)).fold(0u32, |d, (a, b)| d | (u32::from_le_bytes([a[0], a[1], a[2], a[3]]) ^ u32::from_le_bytes([b[0], b[1], b[2], b[3]])));
+    differ & 0x00ff_ffff == 0
+}
+
+/// Copy the window's rectangle out of the desktop image into `staging`, on the
+/// GPU. (The window sits on this display; a part off it would keep an older
+/// copy.)
 #[allow(clippy::too_many_arguments)]
 unsafe fn copy_area(
     dev: &ID3D11Device,
     ctx: &ID3D11DeviceContext,
     desktop: &ID3D11Texture2D,
     format: DXGI_FORMAT,
-    to_srgb: Option<&HalfToSrgb>,
     staging: &mut Option<(ID3D11Texture2D, i32, i32, DXGI_FORMAT)>,
     area: RECT,
     rect: RECT,
     origin: (i32, i32),
-    w: i32,
-    h: i32,
-) -> Result<Vec<u8>> {
+) -> Result<()> {
+    let (w, h) = (rect.right - rect.left, rect.bottom - rect.top);
     if !staging.as_ref().is_some_and(|s| s.1 == w && s.2 == h && s.3 == format) {
         let desc = D3D11_TEXTURE2D_DESC {
             Width: w as u32,
@@ -510,32 +618,174 @@ unsafe fn copy_area(
     let (dx, dy) = ((area.left + origin.0 - rect.left) as u32, (area.top + origin.1 - rect.top) as u32);
     let src = D3D11_BOX { left: area.left as u32, top: area.top as u32, front: 0, right: area.right as u32, bottom: area.bottom as u32, back: 1 };
     ctx.CopySubresourceRegion(st, 0, dx, dy, 0, desktop, 0, Some(&src));
-    let mut m = D3D11_MAPPED_SUBRESOURCE::default();
-    ctx.Map(st, 0, D3D11_MAP_READ, 0, Some(&mut m))?;
-    let row = w as usize * 4;
-    let mut out = vec![0u8; row * h as usize];
-    let half = format == DXGI_FORMAT_R16G16B16A16_FLOAT;
-    let built;
-    let to_srgb = match (half, to_srgb) {
-        (true, None) => {
-            built = HalfToSrgb::new(1.0);
-            Some(&built)
+    Ok(())
+}
+
+/// Reads the staging texture: `w`×`h`, 8-bit BGRA, or half floats mapped
+/// through `to_srgb`.
+struct Reader<'a> {
+    ctx: &'a ID3D11DeviceContext,
+    st: &'a ID3D11Texture2D,
+    w: i32,
+    h: i32,
+    to_srgb: Option<&'a HalfToSrgb>,
+}
+
+impl Reader<'_> {
+    /// The whole picture as opaque 8-bit BGRA, if it differs from `before`
+    /// inside `watch` (or there is no `before`); None when it doesn't.
+    unsafe fn changed(&mut self, before: Option<&Frame>, watch: RECT) -> Result<Option<Vec<u8>>> {
+        let mut m = D3D11_MAPPED_SUBRESOURCE::default();
+        self.ctx.Map(self.st, 0, D3D11_MAP_READ, 0, Some(&mut m))?;
+        let row = self.w as usize * 4;
+        // Bytes a pixel takes in the texture.
+        let size = if self.to_srgb.is_some() { 8 } else { 4 };
+        let line = |y: usize, x: usize, n: usize| std::slice::from_raw_parts((m.pData as *const u8).add(y * m.RowPitch as usize + x * size), n * size);
+        let same = before.is_some_and(|f| {
+            let (x, n) = (watch.left as usize, (watch.right - watch.left).max(0) as usize);
+            let mut mapped = vec![0u8; if self.to_srgb.is_some() { n * 4 } else { 0 }];
+            (watch.top as usize..watch.bottom.max(watch.top) as usize).all(|y| {
+                let old = &f.px[y * row + x * 4..][..n * 4];
+                match self.to_srgb {
+                    Some(t) => {
+                        t.convert_row(line(y, x, n), &mut mapped);
+                        same_colors(&mapped, old)
+                    }
+                    None => same_colors(line(y, x, n), old),
+                }
+            })
+        });
+        let out = (!same).then(|| {
+            let mut out = vec![0u8; row * self.h as usize];
+            for (y, dst) in out.chunks_exact_mut(row).enumerate() {
+                match self.to_srgb {
+                    Some(t) => t.convert_row(line(y, 0, self.w as usize), dst),
+                    None => dst.copy_from_slice(line(y, 0, self.w as usize)),
+                }
+            }
+            // The desktop's alpha means nothing; the frosting treats the copy as opaque.
+            for a in out.iter_mut().skip(3).step_by(4) {
+                *a = 255;
+            }
+            out
+        });
+        self.ctx.Unmap(self.st, 0);
+        Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn looks_at_every_frame_until_a_few_in_a_row_change_nothing() {
+        let t0 = Instant::now();
+        let mut p = Pace::default();
+        assert!(p.wait(t0).is_zero(), "the first frame at once");
+        for _ in 0..QUIET_AFTER {
+            assert!(p.wait(t0).is_zero());
+            p.looked(t0, false);
         }
-        (_, t) => t,
-    };
-    for y in 0..h as usize {
-        let line = (m.pData as *const u8).add(y * m.RowPitch as usize);
-        let dst = &mut out[y * row..(y + 1) * row];
-        if let (true, Some(t)) = (half, to_srgb) {
-            t.convert_row(std::slice::from_raw_parts(line, row * 2), dst);
-        } else {
-            dst.copy_from_slice(std::slice::from_raw_parts(line, row));
+        assert_eq!(p.wait(t0), QUIET_CHECK);
+        assert!(p.wait(t0 + QUIET_CHECK).is_zero(), "then now and again");
+        p.looked(t0 + QUIET_CHECK, true);
+        assert!(p.wait(t0 + QUIET_CHECK).is_zero(), "a change brings back every frame");
+    }
+
+    #[test]
+    fn alpha_is_not_a_change() {
+        assert!(same_colors(&[1, 2, 3, 0, 4, 5, 6, 9], &[1, 2, 3, 255, 4, 5, 6, 255]));
+        assert!(!same_colors(&[1, 2, 3, 0, 4, 5, 6, 9], &[1, 2, 3, 0, 4, 5, 7, 9]));
+    }
+
+    #[test]
+    fn a_growing_island_is_noticed_a_shrinking_one_is_not() {
+        let r = |l, t, r, b| RECT { left: l, top: t, right: r, bottom: b };
+        assert!(within(&r(10, 0, 20, 5), &r(5, 0, 25, 9)));
+        assert!(!within(&r(4, 0, 20, 5), &r(5, 0, 25, 9)));
+        assert!(within(&r(4, 0, 4, 5), &r(5, 0, 25, 9)), "nothing to show");
+        assert_eq!(clip(r(-5, -5, 900, 40), 692, 352), r(0, 0, 692, 40));
+    }
+
+    /// On a real screen: a small window changes colour under the copied area.
+    /// `cargo test -p poni backdrop_live -- --ignored --nocapture`
+    #[test]
+    #[ignore = "shows a small window for a few seconds"]
+    fn backdrop_live() {
+        use crate::events::SendHwnd;
+        use windows::core::w;
+        use windows::Win32::Foundation::{COLORREF, HWND};
+        use windows::Win32::Graphics::Gdi::*;
+        use windows::Win32::UI::WindowsAndMessaging::*;
+        unsafe {
+            let (x, y, w, h) = (200, 200, 400, 200);
+            let hwnd = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("STATIC"), w!(""), WS_POPUP, x, y, w, h, None, None, None, None).unwrap();
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            // Paint the part from `from` to `to` white or black (colour
+            // management may shift anything between).
+            let paint = |from: i32, to: i32, white: bool| {
+                // (The window's own painting first, or it goes over ours.)
+                let mut m = MSG::default();
+                while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
+                    DispatchMessageW(&m);
+                }
+                let dc = GetDC(hwnd);
+                let brush = CreateSolidBrush(COLORREF(if white { 0x00ff_ffff } else { 0 }));
+                FillRect(dc, &RECT { left: from, top: 0, right: to, bottom: h }, brush);
+                let _ = DeleteObject(brush);
+                ReleaseDC(hwnd, dc);
+            };
+            let (tx, _rx) = std::sync::mpsc::channel();
+            let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY);
+            let mut copy = Backdrop::start(EventSink::new(tx, SendHwnd::new(HWND::default())), monitor.0 as isize, RECT { left: x, top: y, right: x + w, bottom: y + h });
+            // How long until the copy shows white or black at column `at`.
+            let wait = |copy: &mut Backdrop, at: i32, white: bool, limit: Duration| {
+                let t = Instant::now();
+                while t.elapsed() < limit {
+                    if copy.take_new().is_some_and(|f| (f.px[((h / 2 * w + at) * 4) as usize] > 127) == white) {
+                        return Some(t.elapsed());
+                    }
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                None
+            };
+            paint(0, w, false);
+            assert!(wait(&mut copy, 50, false, Duration::from_secs(3)).is_some(), "the first copy: {:?}", copy.status());
+            // The same picture again and again: frames that change nothing.
+            let mut slowest = Duration::ZERO;
+            for round in 0..6 {
+                for _ in 0..40 {
+                    paint(0, w, round % 2 == 1);
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                while copy.take_new().is_some() {}
+                paint(0, w, round % 2 == 0);
+                let took = wait(&mut copy, 50, round % 2 == 0, Duration::from_secs(1)).expect("a change after a quiet spell");
+                slowest = slowest.max(took);
+            }
+            println!("after a quiet spell a change is copied within {slowest:?}");
+            assert!(slowest < QUIET_CHECK + Duration::from_millis(60));
+            // Moving content: each step in turn.
+            let mut total = Duration::ZERO;
+            for i in 0..60 {
+                paint(0, w, i % 2 == 0);
+                total += wait(&mut copy, 50, i % 2 == 0, Duration::from_secs(1)).expect("a step of a moving picture");
+            }
+            println!("in a moving picture each step is copied in {:?} on average", total / 60);
+            assert!(total / 60 < Duration::from_millis(25));
+            // Outside the watched part nothing wakes the island; growing brings it.
+            // (The last step left it black.)
+            copy.set_watch(RECT { left: 0, top: 0, right: 100, bottom: h });
+            std::thread::sleep(Duration::from_millis(400));
+            while copy.take_new().is_some() {}
+            paint(200, w, true);
+            assert!(wait(&mut copy, 300, true, Duration::from_millis(400)).is_none(), "a change outside the watched part");
+            copy.set_watch(RECT { left: 0, top: 0, right: w, bottom: h });
+            let took = wait(&mut copy, 300, true, Duration::from_secs(1)).expect("what changed outside, once it grows");
+            println!("grown: the rest is there after {took:?}");
+            drop(copy);
+            let _ = DestroyWindow(hwnd);
         }
     }
-    // The desktop's alpha means nothing; the frosting treats the copy as opaque.
-    for a in out.iter_mut().skip(3).step_by(4) {
-        *a = 255;
-    }
-    ctx.Unmap(st, 0);
-    Ok(out)
 }

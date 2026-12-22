@@ -27,6 +27,7 @@ mod gfx;
 mod glass;
 mod icons;
 mod island;
+mod marks;
 mod brand;
 mod pages;
 mod pill;

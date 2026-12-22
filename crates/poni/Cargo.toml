@@ -60,6 +60,8 @@ features = [
     "UI_Notifications",
     "UI_Notifications_Management",
     "UI_ViewManagement",
+    # (Only a live test makes a notification of its own.)
+    "Data_Xml_Dom",
     "Win32_Foundation",
     "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_Devices_Display",
@@ -78,6 +80,7 @@ features = [
     "Win32_Media",
     "Win32_Media_Audio",
     "Win32_Media_Audio_Endpoints",
+    "Win32_Media_MediaFoundation",
     "Win32_NetworkManagement_IpHelper",
     "Win32_NetworkManagement_Ndis",
     "Win32_NetworkManagement_NetManagement",

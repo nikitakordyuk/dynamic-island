@@ -1,5 +1,5 @@
-//! Notifications: other apps' notifications in the island (the Windows app's
-//! Store copy, on by default; Windows' side is `services::notifications`).
+//! Notifications: other apps' notifications in the island (on by default on
+//! Windows; its side of it is `services::notifications`).
 //!
 //! Windows tells the app about each new notification: the app that sent it
 //! (its AppUserModelID and name) and its lines of text. This module decides
@@ -11,6 +11,7 @@
 
 use crate::geom::Color;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 /// The longest line a notice keeps, in characters: a long message is cut.
 pub const LINE_CHARS: usize = 160;
@@ -37,6 +38,26 @@ pub struct Seen {
     pub app: String,
     /// The notification's lines, in order; the first is usually who it's from.
     pub lines: Vec<String>,
+}
+
+/// Which of the notifications in Windows' list are new. The list is read
+/// whole each time an app posts one.
+#[derive(Clone, Debug, Default)]
+pub struct Known {
+    /// The ids at the last look (None: not looked yet).
+    ids: Option<BTreeSet<u32>>,
+}
+
+impl Known {
+    /// The list now, as (id, when it came). Returns the new ones, oldest
+    /// first; at the first look none are, as they came before the island listened.
+    pub fn news(&mut self, list: &[(u32, i64)]) -> Vec<u32> {
+        let before = self.ids.replace(list.iter().map(|n| n.0).collect());
+        let Some(before) = before else { return Vec::new() };
+        let mut new: Vec<(i64, u32)> = list.iter().filter(|n| !before.contains(&n.0)).map(|n| (n.1, n.0)).collect();
+        new.sort_unstable();
+        new.into_iter().map(|n| n.1).collect()
+    }
 }
 
 /// An app on the Notifications page, and whether the island shows its notifications.
@@ -211,6 +232,16 @@ fn invisible(c: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_what_came_since_the_last_look_is_new() {
+        let mut k = Known::default();
+        assert!(k.news(&[(7, 100), (3, 50)]).is_empty(), "already there when the island started");
+        assert_eq!(k.news(&[(9, 300), (7, 100), (8, 200), (3, 50)]), [8, 9], "oldest first");
+        assert!(k.news(&[(9, 300), (7, 100), (8, 200)]).is_empty(), "one dismissed, and nothing twice");
+        assert!(k.news(&[]).is_empty());
+        assert_eq!(k.news(&[(10, 400)]), [10]);
+    }
 
     const WA: &str = "5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App";
     const TG: &str = "Telegram.TelegramDesktop";

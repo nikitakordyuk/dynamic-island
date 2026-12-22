@@ -13,6 +13,7 @@ pub mod addons;
 pub mod card;
 pub mod claude;
 pub mod claude_ask;
+pub mod clipboard;
 pub mod downloads;
 pub mod downloads_offer;
 pub mod focus;
@@ -69,8 +70,10 @@ pub enum PageKind {
     Downloads,
     /// Claude Code sessions, while its add-on is on ([`tabs`]).
     Claude,
+    /// What was copied last, while the Clipboard add-on is on ([`tabs`]).
+    Clipboard,
     /// Which apps' notifications show on the island, while Notifications is
-    /// on ([`tabs`]; Windows' Store copy only).
+    /// on ([`tabs`]).
     Notifications,
     /// The "+" at the end of the tab row: features to switch on, each of
     /// which downloads only then (`poni_core::addons`).
@@ -82,7 +85,7 @@ pub enum PageKind {
 impl PageKind {
     /// The tab row's order: the island's own pages, then the
     /// add-ons' pages and the "+".
-    pub const ALL: [PageKind; 13] = [
+    pub const ALL: [PageKind; 14] = [
         PageKind::Media,
         PageKind::Shelf,
         PageKind::Tasks,
@@ -93,6 +96,7 @@ impl PageKind {
         PageKind::Script,
         PageKind::Record,
         PageKind::Downloads,
+        PageKind::Clipboard,
         PageKind::Notifications,
         PageKind::Addons,
         PageKind::Settings,
@@ -110,6 +114,7 @@ impl PageKind {
             PageKind::Record => "record",
             PageKind::Downloads => "downloads",
             PageKind::Claude => "claude",
+            PageKind::Clipboard => "clipboard",
             PageKind::Notifications => "notifications",
             PageKind::Addons => "addons",
             PageKind::Settings => "settings",
@@ -133,6 +138,7 @@ impl PageKind {
             PageKind::Record => "Record",
             PageKind::Downloads => "Downloads",
             PageKind::Claude => "Claude",
+            PageKind::Clipboard => "Clipboard",
             PageKind::Notifications => "Notifications",
             PageKind::Addons => "Add-ons",
             PageKind::Settings => "Settings",
@@ -151,6 +157,7 @@ impl PageKind {
             PageKind::Record => Icon::Recorder,
             PageKind::Downloads => Icon::Download,
             PageKind::Claude => Icon::Ai,
+            PageKind::Clipboard => Icon::Clipboard,
             PageKind::Notifications => Icon::Bell,
             PageKind::Addons => Icon::Addons,
             PageKind::Settings => Icon::Gear,
@@ -222,6 +229,7 @@ fn row(st: &AppState, open: Option<PageKind>) -> Vec<PageKind> {
             PageKind::Script => st.script_on(),
             PageKind::Downloads => st.downloader_on(),
             PageKind::Claude => st.claude_on(),
+            PageKind::Clipboard => st.clipboard_on(),
             PageKind::Record => st.record_on(),
             PageKind::Notifications => st.notifications_on(),
             p if p.hideable() => !st.tab_hidden(p) || open == Some(p),
@@ -250,6 +258,7 @@ pub fn content_height(p: PageKind, st: &AppState) -> f32 {
         PageKind::Record => record::height(st),
         PageKind::Downloads => downloads::height(st),
         PageKind::Claude => claude::height(st),
+        PageKind::Clipboard => clipboard::height(st),
         PageKind::Notifications => notifications::height(st),
         PageKind::Addons => addons::height(st),
         PageKind::Settings => settings::height(st),
@@ -269,6 +278,7 @@ pub fn next_wake(page: PageKind, st: &AppState) -> Option<f64> {
         PageKind::Record => record::next_wake(st),
         PageKind::Downloads => downloads::next_wake(st),
         PageKind::Claude => claude::next_wake(st),
+        PageKind::Clipboard => clipboard::next_wake(st),
         _ => None,
     };
     wake
@@ -298,6 +308,11 @@ const TABS_END: f32 = 0.6;
 /// one fades in; the old page is drawn without input (it can't be clicked).
 /// `body` is the island at its final size, so nothing reflows while it opens.
 pub fn draw_expanded(ui: &mut Ui, st: &mut AppState, body: Rect, page: PageKind, transition: Option<PageTransition>) {
+    let mode = crate::activities::Mode::Expanded(page);
+    let (body, marks) = crate::marks::split(&mode, st, body);
+    if let Some(r) = marks {
+        crate::marks::draw(ui, st, &mode, r);
+    }
     if crate::pill::expanded::draw(ui, st, body, page, transition) {
         return;
     }
@@ -375,6 +390,7 @@ pub(crate) fn draw_page(ui: &mut Ui, st: &mut AppState, area: Rect, page: PageKi
         PageKind::Record => record::draw(ui, st, area),
         PageKind::Downloads => downloads::draw(ui, st, area),
         PageKind::Claude => claude::draw(ui, st, area),
+        PageKind::Clipboard => clipboard::draw(ui, st, area),
         PageKind::Notifications => notifications::draw(ui, st, area),
         PageKind::Addons => addons::draw(ui, st, area),
         PageKind::Settings => settings::draw(ui, st, area),
@@ -651,8 +667,8 @@ mod tests {
             st.addons.insert(id, poni_core::addons::Status::Ready);
         }
         assert_eq!(&tabs(&st)[5..], [System, Script, Addons]);
-        // Clipboard left the app: an island last open there opens on Music.
-        assert_eq!(PageKind::from_key("clipboard"), Media);
+        // A page this version doesn't know (one that left the app): Music.
+        assert_eq!(PageKind::from_key("notes"), Media);
     }
 
     #[test]
@@ -757,7 +773,7 @@ mod tests {
         let mut st = state();
         assert!(!st.notifications_on() && !tabs(&st).contains(&PageKind::Notifications));
         assert_eq!(hideable_tabs(&st), &PageKind::HIDEABLE[..4], "Settings doesn't offer it");
-        // The Store copy: on for everyone, without an add-on to switch on.
+        // On for everyone, without an add-on to switch on.
         st.notify_can = true;
         assert!(st.notifications_on() && tabs(&st).contains(&PageKind::Notifications));
         assert_eq!(hideable_tabs(&st).last(), Some(&PageKind::Notifications));
@@ -790,6 +806,14 @@ mod tests {
 
 
 
+
+    #[test]
+    fn clipboard_has_a_tab_only_while_its_add_on_is_on() {
+        let mut st = state();
+        assert!(!tabs(&st).contains(&PageKind::Clipboard), "off until switched on");
+        st.addons.insert("clipboard", poni_core::addons::Status::Ready);
+        assert!(tabs(&st).contains(&PageKind::Clipboard));
+    }
 
     #[test]
     fn script_has_a_tab_only_while_its_add_on_is_on() {

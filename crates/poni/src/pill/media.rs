@@ -128,7 +128,7 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, body: Rect) -> bool {
     let accent = st.media_accent();
 
     // The glow lies under everything else.
-    glow(ui, body, accent, level);
+    glow(ui, crate::marks::whole(st, body), accent, level);
     let art = Rect::new(body.x + ART_INSET, cy - ART / 2.0, ART, ART);
     draw_art(ui, st, art, lerp(PAUSED_ART, 1.0, level));
     // The bars keep moving while they sink at a pause; on battery saver they stand.
