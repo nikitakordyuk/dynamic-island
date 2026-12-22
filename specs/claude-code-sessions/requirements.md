@@ -81,6 +81,11 @@ user can leave a session running and get back to it when it needs them, without 
   Exclusive full-screen games, which no window can cover, are out of reach.
   - Verified: [ ] built; not tried over a full-screen app
 
+- **R15.** WHILE a Claude notice (waiting or finished) shows THE SYSTEM SHALL NOT open the island when the pointer
+  rests on it, so the notice can be clicked (R12, R13); when the notice ends, hover opens the island again on the
+  pointer's next move (revision 6).
+  - Verified: [ ] built; not tried by hand
+
 ## Non-functional requirements
 - Nothing runs at rest: no polling, no file watching, no timer while no session is active. The island only reacts
   to hook messages; a timer for R10 or "how long ago" runs only while a session is known and stops after.

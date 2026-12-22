@@ -1732,11 +1732,13 @@ impl App {
                 }
                 if !self.hovering || self.expanded || self.grab.is_some() {
                     self.hover_arm = None;
-                } else if self.mode == Mode::Notice && self.st.notice.as_ref().is_some_and(|n| n.inline.is_some()) {
+                } else if self.mode == Mode::Notice && self.st.notice.as_ref().is_some_and(|n| n.inline.is_some() || is_claude_notice(n)) {
                     // A notice with an inline pill stays put under a resting
                     // pointer so the pill can be clicked (a click on the rest
-                    // of the notice still opens its page). The dwell stays
-                    // armed: the next movement restarts it.
+                    // of the notice still opens its page). A Claude notice
+                    // too, for as long as it shows, so a click reaches its
+                    // session. The dwell stays armed: the next movement
+                    // restarts it.
                 } else if self.input.mouse.and_then(|p| self.hit_at(p)).is_some_and(|h| h.id == wid(pill::diorama::BALL_ID)) {
                     // And Diorama's resting pill under a pointer resting on its
                     // glass ball, which is there to be slid.
@@ -2430,8 +2432,13 @@ impl App {
         self.request_frame();
     }
 
-    /// (Re)start the hover dwell from `p`.
+    /// (Re)start the hover dwell from `p`. Not over a Claude notice: hover
+    /// leaves it in place to be clicked (see [`is_claude_notice`]).
     fn arm_hover(&mut self, p: Point) {
+        if self.mode == Mode::Notice && self.st.notice.as_ref().is_some_and(is_claude_notice) {
+            self.hover_arm = Some(p);
+            return;
+        }
         self.hover_arm = Some(p);
         unsafe {
             SetTimer(self.hwnd, TIMER_HOVER, self.st.settings.hover_delay_ms.max(1), None);
@@ -4727,4 +4734,10 @@ mod tests {
             }
         }
     }
+}
+
+/// A Claude Code notice (a session waits or finished): hover doesn't open
+/// the island over it, so it can be clicked while it shows.
+fn is_claude_notice(n: &Notice) -> bool {
+    matches!(n.action, Some(NoticeAction::FocusClaude(_)) | Some(NoticeAction::OpenPage(PageKind::Claude)))
 }

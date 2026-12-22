@@ -27,6 +27,8 @@ Status: Done (revision 2) · Last updated: 2026-12-22 · Design: [design.md](des
 
 - [x] **12. Revision 5.** Claude notices over full-screen apps for 4 s. (R14)
 
+- [x] **13. Revision 6.** Hover doesn't open the island over a Claude notice (`is_claude_notice`, `arm_hover`, the hover timer). (R15)
+
 ## Implementation notes
 - Hook mode runs before the log, the mutex and OLE in `main_entry`; about 16 ms a run.
 - `WM_COPYDATA` messages are told apart by `dwData`: `claude_code::COPYDATA_ID` first, then the recorder's.
