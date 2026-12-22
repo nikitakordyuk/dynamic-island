@@ -124,6 +124,11 @@ of each, plus `report.json`. [ARCHITECTURE.md](ARCHITECTURE.md) explains how the
 `python tools/make_icon.py` redraws the app icon; `python tools/make_notices.py` rewrites the Rust crates part of
 [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
 
+
+To install the build for yourself, run `powershell -ExecutionPolicy Bypass -File tools\install.ps1` from a normal
+terminal after `cargo build --release -p poni`: it copies the exe to `%LOCALAPPDATA%\Programs\DynamicIsland`, adds a
+**Dynamic Island** shortcut to the Start menu (Windows search and launchers find it by name), stops any running copy
+and starts the installed one. Run it again after each build to update.
 ## Credits
 
 - Based on [Oyenza Studio](https://github.com/lucacadalora/oyenza-studio) by Jatevo Labs (MIT).
