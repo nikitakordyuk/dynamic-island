@@ -1,6 +1,6 @@
 # Requirements: answer Claude's permission requests on the island
 
-Status: Draft, waiting for approval · Last updated: 2026-12-22
+Status: Approved · Last updated: 2026-12-22
 
 ## Goal
 When a Claude Code session asks for permission to use a tool, the user can read what it wants and allow or deny it on
@@ -38,8 +38,10 @@ the island, without going back to the Claude app or the terminal.
   half a second.
 - **R6.** WHEN the request isn't answered on the island (ignored, dismissed, timed out, the island not running) THE
   SYSTEM SHALL decide nothing, so Claude's own prompt handles it as it does today.
-- **R7.** WHEN the request is answered in Claude, or its session goes on or ends, THE SYSTEM SHALL take the card away, and
-  a click on an outdated card SHALL do nothing.
+- **R7.** WHEN Claude Code reports that the request is settled (its tool ran, the turn stopped, a new prompt came, the
+  session ended) or its hook process is gone THE SYSTEM SHALL take the card away. Claude Code doesn't tell a hook that
+  the user answered in Claude's own prompt, so while an allowed command still runs its card can linger; a click on such
+  a card SHALL change nothing (Claude Code ignores it, checked both ways).
 - **R8.** WHILE several requests wait THE SYSTEM SHALL show them one at a time, oldest first, with how many more wait;
   answering one never answers another, and the next one waits out R5's half second again.
 - **R9.** WHILE a request waits THE SYSTEM SHALL keep the orange pill and the session's row in the Claude tab as they are
@@ -61,10 +63,11 @@ the island, without going back to the Claude app or the terminal.
 ## Assumptions
 - Only "allow once" and "deny". "Always allow" stays in Claude's own prompt, where the rule can be read in full.
 - Allow needs one click, not a second confirmation, also for commands that look dangerous; R2, R3 and R5 are the guard.
-- **To be checked first, on a real session, before the design is written:** whether Claude's own prompt is on screen
-  while the hook still waits, in the desktop app and in the terminal. The docs don't say it. If the prompt waits for
-  the hook, holding the hook would hide it, and R6 then needs a short limit (about 20 seconds) after which the hook
-  gives up and the prompt appears.
+- Checked on real sessions (Claude Code 2.1.351, driven as an app drives it, 2026-12-22): Claude's own prompt comes at
+  once, while the hook still waits. Allow and Deny from the hook work and withdraw that prompt; a hook that ends without
+  an answer leaves it as it is; an answer that comes after Claude's own prompt was answered is ignored. The interactive
+  terminal prompt was not checked (Claude Code was never set up there on this PC).
+- A request is offered on the island for 5 minutes at most; after that only Claude's own prompt answers it.
 - Card text is in English, as the rest of the app.
 
 ## Out of scope
