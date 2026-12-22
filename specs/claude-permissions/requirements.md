@@ -1,6 +1,6 @@
 # Requirements: answer Claude's permission requests on the island
 
-Status: Approved; R13–R15 ("Always allow") added at the user's request, waiting for approval · Last updated: 2026-12-22
+Status: Done · Last updated: 2026-12-22
 
 ## Goal
 When a Claude Code session asks for permission to use a tool, the user can read what it wants and allow or deny it on

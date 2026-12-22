@@ -6,11 +6,11 @@
 //! once at start while it is on; [`hook_main`] runs in its own short-lived
 //! process. The text edits are `poni_core::claude_code`'s.
 
-use poni_core::claude_code::{self, COPYDATA_ID, HOOK_ARG};
+use poni_core::claude_code::{self, ASK_ARG, COPYDATA_ID, HOOK_ARG};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use windows::core::PCWSTR;
-use windows::Win32::Foundation::{LPARAM, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, SendMessageTimeoutW, SMTO_ABORTIFHUNG, WM_COPYDATA};
 
@@ -29,14 +29,18 @@ pub fn settings_path() -> Option<PathBuf> {
     Some(PathBuf::from(home).join(".claude").join("settings.json"))
 }
 
-/// This exe's hook command.
-pub fn command() -> Option<String> {
-    std::env::current_exe().ok().map(|p| claude_code::hook_command(&p.to_string_lossy()))
+/// This exe's hook commands: the short one, and the one that waits for the
+/// person's answer to a permission request.
+fn commands() -> Option<(String, String)> {
+    let exe = std::env::current_exe().ok()?;
+    let exe = exe.to_string_lossy();
+    Some((claude_code::hook_command(&exe), claude_code::ask_command(&exe)))
 }
 
-/// Put the hooks in (`on`) or take them out. Leaves the file alone when it
+/// Put the hooks in (`on`), with the waiting one when `ask`, or take them
+/// all out. Leaves the file alone when it
 /// already is as asked. The error is a short line for the Add-ons page.
-pub fn set(on: bool) -> Result<(), String> {
+pub fn set(on: bool, ask: bool) -> Result<(), String> {
     let path = settings_path().ok_or("no home folder")?;
     let text = match std::fs::read_to_string(&path) {
         Ok(t) => t,
@@ -44,13 +48,14 @@ pub fn set(on: bool) -> Result<(), String> {
         Err(e) => return Err(format!("can't read {}: {e}", path.display())),
     };
     let new = if on {
-        let cmd = command().ok_or("can't find this app's path")?;
-        if claude_code::has_hooks(&text, &cmd) {
+        let (cmd, ask_cmd) = commands().ok_or("can't find this app's path")?;
+        let ask_cmd = ask.then_some(ask_cmd.as_str());
+        if claude_code::has_hooks(&text, &cmd, ask_cmd) {
             return Ok(());
         }
-        claude_code::install_hooks(&text, &cmd)
+        claude_code::install_hooks(&text, &cmd, ask_cmd)
     } else {
-        if !text.contains(HOOK_ARG) {
+        if !text.contains(HOOK_ARG) && !text.contains(ASK_ARG) {
             return Ok(());
         }
         claude_code::remove_hooks(&text)
@@ -153,14 +158,20 @@ fn window_of(pid: u32) -> Option<u64> {
     (f.found != 0).then_some(f.found)
 }
 
-fn send(bytes: &[u8]) {
-    unsafe {
-        let Ok(island) = FindWindowW(crate::window::ISLAND_CLASS, PCWSTR::null()) else { return };
-        if island.is_invalid() {
-            return;
-        }
-        let cds = COPYDATASTRUCT { dwData: COPYDATA_ID, cbData: bytes.len() as u32, lpData: bytes.as_ptr() as *mut _ };
-        let mut result = 0usize;
-        let _ = SendMessageTimeoutW(island, WM_COPYDATA, WPARAM(0), LPARAM(&cds as *const _ as isize), SMTO_ABORTIFHUNG, SEND_TIMEOUT_MS, Some(&mut result));
+/// Pass a message to the island, if one runs.
+pub fn send(bytes: &[u8]) {
+    if let Ok(island) = unsafe { FindWindowW(crate::window::ISLAND_CLASS, PCWSTR::null()) } {
+        send_to(island, bytes);
     }
+}
+
+/// Pass a message to the island's window. False: it didn't take it.
+pub fn send_to(island: HWND, bytes: &[u8]) -> bool {
+    if island.is_invalid() {
+        return false;
+    }
+    let cds = COPYDATASTRUCT { dwData: COPYDATA_ID, cbData: bytes.len() as u32, lpData: bytes.as_ptr() as *mut _ };
+    let mut result = 0usize;
+    let ok = unsafe { SendMessageTimeoutW(island, WM_COPYDATA, WPARAM(0), LPARAM(&cds as *const _ as isize), SMTO_ABORTIFHUNG, SEND_TIMEOUT_MS, Some(&mut result)) };
+    ok.0 != 0 && result != 0
 }

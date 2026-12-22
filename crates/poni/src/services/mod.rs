@@ -8,6 +8,7 @@ pub mod audio;
 pub mod auto_output;
 pub mod backdrop;
 pub mod bluetooth;
+pub mod claude_ask;
 pub mod claude_hooks;
 pub mod clipboard;
 pub mod frames;

@@ -49,6 +49,8 @@ pub enum Mode {
     Activity(Activity),
     Hud(HudTag),
     Notice,
+    /// A Claude Code permission request, to allow or deny.
+    Ask,
     Expanded(PageKind),
     /// Stepped aside (`AppState::aside`): an app window sits under where
     /// the island rests (a maximized browser's tabs), so what would rest
@@ -110,6 +112,7 @@ pub fn content_key(m: &Mode) -> u32 {
         Mode::Activity(Activity::Claude) => 9,
         Mode::Hud(t) => 10 + *t as u32,
         Mode::Notice => 20,
+        Mode::Ask => 21,
         Mode::Expanded(_) => 30,
         Mode::Aside => 40,
     }
@@ -203,7 +206,11 @@ pub fn collapsed_mode(st: &AppState) -> Mode {
     // one click away), and shows again after.
     let recording = st.rec_live() && st.record_on();
     let waits = st.notice.as_ref().is_some_and(|n| n.stays()) && (st.hud.is_some() || st.game.active || recording);
-    if st.notice.is_some() && !waits {
+    if st.ask_ui.shown.is_some_and(|id| st.asks.get(id).is_some()) {
+        // A session stands still until the person answers, and the card is
+        // here only for a few seconds.
+        Mode::Ask
+    } else if st.notice.is_some() && !waits {
         Mode::Notice
     } else if let Some(h) = &st.hud {
         Mode::Hud(hud_tag(&h.kind))
@@ -302,6 +309,7 @@ pub fn geom(m: &Mode, st: &AppState) -> Geom {
         Mode::Hud(HudTag::Charging) | Mode::Hud(HudTag::LowBattery) => Geom::new(300.0, 40.0, 19.0),
         Mode::Hud(HudTag::Bluetooth) => Geom::new(336.0, 46.0, 22.0),
         Mode::Notice => Geom::new(372.0, 52.0, 24.0),
+        Mode::Ask => pages::claude_ask::geom(st),
         Mode::Expanded(p) => {
             let h = pages::HEADER_H + pages::content_height(*p, st) + pages::PAD;
             Geom::new(st.settings.expanded_width, h.round(), 30.0)
@@ -383,6 +391,7 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, m: &Mode, body: Rect) {
         Mode::Activity(a) => draw_activity(ui, st, *a, body),
         Mode::Hud(_) => draw_hud(ui, st, body),
         Mode::Notice => draw_notice(ui, st, body),
+        Mode::Ask => pages::claude_ask::draw(ui, st, body),
         Mode::Expanded(_) | Mode::Aside => {}
     }
 }
@@ -1114,7 +1123,7 @@ mod tests {
     /// A Claude Code session `id` with event `kind`, the add-on on.
     fn claude(st: &mut AppState, id: &str, kind: poni_core::claude_code::Kind) {
         st.addons.insert(poni_core::addons::CLAUDE_CODE.id, poni_core::addons::Status::Ready);
-        st.claude.apply(poni_core::claude_code::HookEvent { session: id.into(), project: "island".into(), kind, detail: String::new(), window: 0 }, st.now);
+        st.claude.apply(poni_core::claude_code::HookEvent { session: id.into(), project: "island".into(), kind, detail: String::new(), window: 0, call: 0 }, st.now);
     }
 
     #[test]
@@ -1144,7 +1153,7 @@ mod tests {
         // A long name is cut.
         let mut long = AppState::new(Settings::default(), Store::default());
         long.addons.insert(poni_core::addons::CLAUDE_CODE.id, poni_core::addons::Status::Ready);
-        long.claude.apply(poni_core::claude_code::HookEvent { session: "l".into(), project: "x".repeat(40), kind: Kind::Waiting, detail: String::new(), window: 0 }, 0.0);
+        long.claude.apply(poni_core::claude_code::HookEvent { session: "l".into(), project: "x".repeat(40), kind: Kind::Waiting, detail: String::new(), window: 0, call: 0 }, 0.0);
         assert_eq!(claude_waiting(&long).unwrap().0.chars().count(), CLAUDE_NAME_MAX);
     }
 

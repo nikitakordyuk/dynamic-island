@@ -165,11 +165,13 @@ pub struct TextStyle {
     pub vcenter: bool,
     /// Uniform line height as a multiple of the size (0 = font default).
     pub line: f32,
+    /// A fixed-width font, for commands and paths.
+    pub mono: bool,
 }
 
 impl TextStyle {
     pub fn new(size: f32) -> Self {
-        Self { size, weight: Weight::Regular, color: poni_core::geom::palette::TEXT, align: Align::Left, tabular: false, wrap: false, vcenter: true, line: 0.0 }
+        Self { size, weight: Weight::Regular, color: poni_core::geom::palette::TEXT, align: Align::Left, tabular: false, wrap: false, vcenter: true, line: 0.0, mono: false }
     }
     pub fn caption() -> Self {
         Self::new(ts::CAPTION)
@@ -188,6 +190,10 @@ impl TextStyle {
     }
     pub fn display() -> Self {
         Self::new(ts::DISPLAY).weight(Weight::Semibold)
+    }
+    pub fn mono(mut self) -> Self {
+        self.mono = true;
+        self
     }
     /// Uniform line spacing (e.g. 1.2) so wrapped lines read as one unit.
     pub fn line_spacing(mut self, mult: f32) -> Self {
@@ -719,6 +725,7 @@ struct LayoutKey {
     vcenter: bool,
     tabular: bool,
     line: u32,
+    mono: bool,
     w: u32,
     h: u32,
 }
@@ -760,7 +767,7 @@ pub struct Gfx {
     embedded_tried: bool,
     /// How content is painted (the theme).
     look: Look,
-    formats: HashMap<(u32, Weight, bool), IDWriteTextFormat>,
+    formats: HashMap<(u32, Weight, bool, bool), IDWriteTextFormat>,
     /// Text layouts with the frame they were last used in.
     layouts: HashMap<LayoutKey, (IDWriteTextLayout, u64)>,
     bitmaps: HashMap<u64, ID2D1Bitmap>,
@@ -1428,15 +1435,15 @@ impl Gfx {
         Ok(l)
     }
 
-    fn format(&mut self, size: f32, weight: Weight, wrap: bool) -> Result<IDWriteTextFormat> {
-        let key = ((size * 100.0) as u32, weight, wrap);
+    fn format(&mut self, size: f32, weight: Weight, wrap: bool, mono: bool) -> Result<IDWriteTextFormat> {
+        let key = ((size * 100.0) as u32, weight, wrap, mono);
         if let Some(f) = self.formats.get(&key) {
             return Ok(f.clone());
         }
-        let coll = if self.family != self.system_family { self.embedded.clone() } else { None };
+        let coll = if !mono && self.family != self.system_family { self.embedded.clone() } else { None };
         let f = unsafe {
             let f = self.dwrite.CreateTextFormat(
-                PCWSTR(self.family.as_ptr()),
+                if mono { w!("Consolas") } else { PCWSTR(self.family.as_ptr()) },
                 coll.as_ref(),
                 weight.dwrite(),
                 DWRITE_FONT_STYLE_NORMAL,
@@ -1469,6 +1476,7 @@ impl Gfx {
             vcenter: st.vcenter,
             tabular: st.tabular,
             line: st.line.to_bits(),
+            mono: st.mono,
             w: w.to_bits(),
             h: h.to_bits(),
         };
@@ -1477,7 +1485,7 @@ impl Gfx {
             *used = frame;
             return Ok(l.clone());
         }
-        let fmt = self.format(st.size, st.weight, st.wrap)?;
+        let fmt = self.format(st.size, st.weight, st.wrap, st.mono)?;
         let text = wide(s);
         let layout = unsafe {
             let layout = self.dwrite.CreateTextLayout(&text, &fmt, w, h)?;

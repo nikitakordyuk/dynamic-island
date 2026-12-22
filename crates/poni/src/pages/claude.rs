@@ -13,7 +13,7 @@ use crate::icons::Icon;
 use crate::state::AppState;
 use crate::activities::CLAUDE_ORANGE;
 use crate::commands::Command;
-use crate::ui::{wid_n, Ui};
+use crate::ui::{wid_n, PillStyle, Ui, PILL_SMALL};
 use poni_core::claude_code::{Session, State};
 use poni_core::geom::{palette, Point, Rect};
 
@@ -66,6 +66,7 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
         return;
     }
     let mut open = None;
+    let mut review = None;
     for (i, s) in list.iter().take(MAX_ROWS).enumerate() {
         let r = Rect::new(area.x, area.y + i as f32 * ROW_H, area.w, ROW_H);
         // The whole row is a button: the session's window comes forward.
@@ -81,13 +82,23 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
             open = Some(s.window);
         }
         row(ui, st, s, r);
+        // Its permission request: the card again.
+        if let Some(a) = st.asks.of_session(&s.id) {
+            let w = ui.pill_width("Review", false, true);
+            let b = Rect::new(r.right() - w, r.bottom() - PILL_SMALL - 7.0, w, PILL_SMALL);
+            if ui.pill(wid_n("claude.review", a.id), b, "Review", None, PillStyle::Primary(CLAUDE_ORANGE)).clicked {
+                review = Some(a.id);
+            }
+        }
     }
     if list.len() > MAX_ROWS {
         let y = area.y + MAX_ROWS as f32 * ROW_H;
         let text = format!("+{} more", list.len() - MAX_ROWS);
         ui.c.text(&text, Rect::new(area.x + TEXT_X, y, area.w - TEXT_X, MORE_H), &TextStyle::footnote().color(palette::TEXT_DIM));
     }
-    if let Some(w) = open {
+    if let Some(id) = review {
+        st.cmd(Command::ReviewAsk(id));
+    } else if let Some(w) = open {
         st.cmd(Command::FocusClaude(w));
     }
 }

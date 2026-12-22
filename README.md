@@ -94,7 +94,15 @@ its project and state. Switching it on adds the island's hooks to `%USERPROFILE%
 `CLAUDE_CONFIG_DIR`), keeping the rest of the file and a one-time copy of it as
 `settings.json.dynamic-island.bak`; switching it off takes them out again. On each session event Claude Code runs
 `dynamic-island.exe --claude-hook`, which passes the event to the running island and exits (about 16 ms). Nothing
-runs while no session is active, and nothing is sent anywhere. If you move the exe, start it once: it puts its new
+runs while no session is active, and nothing is sent anywhere.
+
+**Advanced settings → Pop-ups → Answer Claude's requests here** (off by default) also lets you allow or deny
+Claude's permission requests on the island: a card shows the whole command, path or address, with **Allow** (this
+once), **Deny**, and **Always…**, which first shows the lasting rule Claude Code offers and where it applies. Claude's
+own prompt stays open, and answers if you don't. This adds one more hook, `dynamic-island.exe --claude-ask`, which
+runs only while a request waits, five minutes at most.
+
+If you move the exe, start it once: it puts its new
 path in the hooks.
 
 ### Add-ons

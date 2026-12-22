@@ -191,6 +191,34 @@ impl Notice {
     }
 }
 
+/// The permission card on the island: which request it shows and how far the
+/// person got with it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AskUi {
+    pub shown: Option<u64>,
+    /// The card goes then (its request keeps waiting).
+    pub until: f64,
+    /// Its buttons work from then on; set when it is first drawn.
+    pub ready_at: Option<f64>,
+    /// The second step: the lasting rule.
+    pub always: bool,
+    pub scroll: f32,
+    /// The end of the text was on screen.
+    pub end_seen: bool,
+}
+
+impl AskUi {
+    pub fn show(&mut self, id: u64, until: f64) {
+        *self = AskUi { shown: Some(id), until, ..Default::default() };
+    }
+
+    /// To the lasting rule or back: a new text to read, so the buttons sleep
+    /// and the scrolling starts over.
+    pub fn turn(&mut self, always: bool) {
+        *self = AskUi { shown: self.shown, until: self.until, always, ..Default::default() };
+    }
+}
+
 /// A phone wants to send these files; the Shelf asks the person at the PC.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PhoneAsk {
@@ -500,6 +528,10 @@ pub struct AppState {
     pub usage: UsageState,
     /// Claude Code sessions, from its hooks (`services::claude_hooks`).
     pub claude: poni_core::claude_code::Sessions,
+    /// Claude Code's permission requests that wait for the person, and the
+    /// card that shows one of them (`pages::claude_ask`).
+    pub asks: poni_core::claude_ask::Asks,
+    pub ask_ui: AskUi,
     /// Why the Claude Code add-on couldn't edit Claude Code's settings.
     pub claude_error: Option<String>,
     /// Side effects requested during the frame.
@@ -571,6 +603,8 @@ impl AppState {
             notify_can: false,
             usage: UsageState::default(),
             claude: Default::default(),
+            asks: Default::default(),
+            ask_ui: Default::default(),
             claude_error: None,
             cmds: Vec::new(),
         };

@@ -275,6 +275,8 @@ pub enum Key {
     HudVolume,
     HudPower,
     HudBluetooth,
+    /// Allow or deny Claude Code's permission requests on the island.
+    ClaudeAsk,
     RememberPage,
     StartPage,
     Tab(PageKind),
@@ -470,14 +472,23 @@ pub fn blocks(section: Section, st: &AppState) -> Vec<Block> {
             ),
             Block::Group(Some("Closed island"), vec![switch(Key::MediaActivity, "Show what's playing", Some("The song and its cover on the closed island"), s.show_media_activity)]),
         ],
-        Section::Popups => vec![Block::Group(
-            Some("The island shows a pop-up for"),
-            vec![
-                switch(Key::HudVolume, "Volume", Some("When you change the volume or mute"), s.hud_volume),
-                switch(Key::HudPower, "Charger and battery", Some("When you plug in, unplug or run low"), s.hud_power),
-                switch(Key::HudBluetooth, "Bluetooth", Some("When headphones and other devices connect"), s.hud_bluetooth),
-            ],
-        )],
+        Section::Popups => {
+            let mut all = vec![Block::Group(
+                Some("The island shows a pop-up for"),
+                vec![
+                    switch(Key::HudVolume, "Volume", Some("When you change the volume or mute"), s.hud_volume),
+                    switch(Key::HudPower, "Charger and battery", Some("When you plug in, unplug or run low"), s.hud_power),
+                    switch(Key::HudBluetooth, "Bluetooth", Some("When headphones and other devices connect"), s.hud_bluetooth),
+                ],
+            )];
+            if st.claude_on() {
+                all.push(Block::Group(
+                    Some("Claude Code"),
+                    vec![switch(Key::ClaudeAsk, "Answer Claude's requests here", Some("Allow or deny from the island; Claude's own prompt still works"), s.claude_ask)],
+                ));
+            }
+            all
+        }
         Section::Tabs => {
             let pages = start_pages(st);
             let start = PageKind::from_key(&s.start_page);
@@ -630,6 +641,7 @@ pub fn apply(st: &mut AppState, key: Key, act: Act) {
         Key::HudVolume => s.hud_volume = !s.hud_volume,
         Key::HudPower => s.hud_power = !s.hud_power,
         Key::HudBluetooth => s.hud_bluetooth = !s.hud_bluetooth,
+        Key::ClaudeAsk => s.claude_ask = !s.claude_ask,
         Key::RememberPage => s.remember_page = !s.remember_page,
         Key::StartPage => {
             let pages = start_pages(st);

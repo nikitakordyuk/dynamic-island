@@ -1,6 +1,6 @@
 # Design: answer Claude's permission requests on the island
 
-Status: Draft, waiting for approval · Last updated: 2026-12-22 · Requirements: [requirements.md](requirements.md)
+Status: Done · Last updated: 2026-12-22 · Requirements: [requirements.md](requirements.md)
 
 ## Overview
 A second hook, `dynamic-island.exe --claude-ask`, runs on `PermissionRequest`. It opens a one-time private pipe, tells
@@ -27,7 +27,8 @@ Claude's own prompt, on screen all along, decides.
      300 seconds. Every error is a silent exit 0, which decides nothing.
 2. **Who is on the other end (R12).** Both sides ask Windows for the process at the other end of the pipe and compare
    its exe path with their own: the island checks the pipe's server, the hook checks that the client is the process that
-   owns the island window. A mismatch closes the pipe. The request itself never travels in a window message.
+   owns the island window. A mismatch closes the pipe. The hook looks for the island window
+   of its own exe, so another copy's island is never asked. The request itself never travels in a window message.
 3. **Waiting (non-functional).** One island thread per request: connect, check, read, post `AppEvent::ClaudeAsk`, then
    sleep in `WaitForMultipleObjects` on the hook's process and the answer's event. It ends when either fires. No polling,
    and no thread while nothing waits. At most 8 requests are held; more are left to Claude's own prompt.
@@ -42,7 +43,8 @@ Claude's own prompt, on screen all along, decides.
    `PreToolUse` settles nothing: Claude runs tools side by side.
 6. **The card (R2–R5, R8–R10).** `Mode::Ask`, drawn by `pages/claude_ask.rs` in every theme, 480 wide:
    - the orange spark, the project, the headline, and "1 of 3" when more wait;
-   - the text in a fixed-width font on a darker field, up to 8 lines, then it scrolls with the wheel;
+   - the text in a fixed-width font on a darker field, up to 8 lines, then it scrolls with the wheel (a file's contents
+     are cut after 40 lines, saying so: the path is what is asked);
    - Deny, Always… (R13) and Allow at the bottom right, the same size, Allow in Claude orange.
    Allow is dim until the card has been drawn for 0.5 s, and, for a text that scrolls, until its end was reached ("Scroll
    to the end to allow"). A press that began before that doesn't count. No key does anything.
@@ -60,7 +62,8 @@ Claude's own prompt, on screen all along, decides.
    - `addDirectories`: "Also work in <folder>".
    The reach comes from `destination`: `session` "Until this session ends", `localSettings` and `projectSettings` "In this
    project" (the second adds "shared through its repository"), `userSettings` "In all your projects"; an unknown one: no
-   button. The click on "Always…" turns the card to this second step, which starts its own half second and scroll rule.
+   button. A `*` in a rule is explained under it ("* stands for anything"): Claude Code reads one as a wildcard even where
+   it was a plain part of the command. The click on "Always…" turns the card to this second step, which starts its own half second and scroll rule.
    "Always allow" sends the word `always`; the hook process, which kept Claude's own entries, puts them unchanged into
    `updatedPermissions` next to `behavior: allow`. The island never sends a rule, so it can't widen one. Claude Code writes
    the file; the island doesn't touch it. The log says "claude: always allowed Bash", without the rule.
@@ -83,7 +86,7 @@ Claude's own prompt, on screen all along, decides.
 
 ## Error handling and edge cases
 - The island quits or crashes: the pipe breaks, the hook exits silently.
-- Two copies of the exe (a debug build, a moved one): paths differ, so no card; the island logs "ask refused: another exe".
+- Two copies of the exe (a debug build, a moved one): paths differ, so no card.
 - The answer can't be written (the hook just ended): the card goes, the log says so, Claude's prompt still decides.
 - The log gets "claude: allowed Bash" or "claude: denied Edit", nothing of the input.
 - The lock screen: a card isn't raised while the session is locked; it is there after unlocking if it still waits.
@@ -100,7 +103,8 @@ Claude's own prompt, on screen all along, decides.
   text in all four switch states with other people's hooks kept, the exact decision JSON.
 - poni: Allow ignored before 0.5 s, before the end of a long text, and for a press begun earlier; the next card starts its
   half second anew.
-- A real pipe between two processes of the built exe: allow, always (entries byte for byte), deny, no answer, island gone, wrong exe.
+- A real pipe between two processes of the built exe (`PONI_SELFTEST_SERVE_ASKS=<seconds>`, a test island that answers by
+  itself; in debug builds only): allow, always (entries byte for byte), deny, no answer, island gone, wrong exe.
 - Self-test pictures: a short command, a long one that scrolls, an edit, three waiting, the "always" step; light, dark and lilac glass.
 - By hand, on a real session in the Claude app: allow, always (and no second request), deny, ignore, answer in Claude first, over a full-screen app.
 

@@ -134,6 +134,8 @@ pub enum AppEvent {
     Notify(crate::services::notifications::NotifyEvent),
     /// The AI tab's readings, typed keys and heads-up notices (`services::usage`).
     Usage(crate::services::usage::UsageEvent),
+    /// A Claude Code permission request came or went (`services::claude_ask`).
+    Ask(crate::services::claude_ask::AskEvent),
     /// Start with Windows is on (true) or off, read for the Settings page.
     Autostart(bool),
     /// Free-form log line from a service thread.

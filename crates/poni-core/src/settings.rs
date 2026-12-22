@@ -171,6 +171,9 @@ pub struct Settings {
     /// of the kernel counters once a second), so they're full when it opens.
     /// Only while the System add-on is on ([`Settings::system_history_on`]).
     pub system_history: bool,
+    /// Answer Claude Code's permission requests on the island (its own
+    /// switch: a click there lets a command run). Needs the add-on.
+    pub claude_ask: bool,
     /// Add-ons switched on, by id (`poni_core::addons`). Ids this version
     /// doesn't know are kept, so a newer Poni's choices survive a save.
     pub addons: BTreeMap<String, bool>,
@@ -283,6 +286,7 @@ impl Default for Settings {
             hidden_tabs: Vec::new(),
             pomodoro: PomodoroConfig::default(),
             system_history: true,
+            claude_ask: false,
             addons: BTreeMap::new(),
             game_stats: false,
             game_peek: false,

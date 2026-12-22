@@ -64,6 +64,9 @@ const PEEK_S: f64 = 5.0;
 /// long with the notice, then hides again (`claude_peek_until`).
 const TIMER_CLAUDE_PEEK: usize = 11;
 const CLAUDE_PEEK_S: f64 = 4.0;
+/// A permission card stays this long (over a full-screen app
+/// [`CLAUDE_PEEK_S`]), longer under the pointer.
+const ASK_S: f64 = 20.0;
 const DROP_PEEK_EVERY_S: f64 = 30.0;
 const HOTKEY_PEEK: i32 = 1;
 /// Alt+Shift+S pauses and resumes the Script page's reading from any app.
@@ -108,6 +111,10 @@ pub fn main_entry() -> i32 {
     // to the island and leave, before anything else starts (no log, no mutex).
     if args.iter().any(|a| a == poni_core::claude_code::HOOK_ARG) {
         return services::claude_hooks::hook_main();
+    }
+    // It asks for permission: this run waits for the person's answer.
+    if args.iter().any(|a| a == poni_core::claude_code::ASK_ARG) {
+        return services::claude_ask::ask_main();
     }
     // Show over games' one-time OK runs this exe elevated, just for this.
     if let Some(i) = args.iter().position(|a| a == services::frames::ALLOW_ARG) {
@@ -233,6 +240,7 @@ thread_local! {
     /// next `WM_APP_EVENT` hands them over.
     static REC_MISSED: RefCell<Vec<(poni_core::recorder::Message, isize)>> = const { RefCell::new(Vec::new()) };
     static CLAUDE_MISSED: RefCell<Vec<poni_core::claude_code::HookEvent>> = const { RefCell::new(Vec::new()) };
+    static ASK_MISSED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 }
 
 /// A message from Oyenza Studio Recorder (`poni_core::recorder`), read while
@@ -262,7 +270,7 @@ unsafe fn recorder_message(hwnd: HWND, wp: WPARAM, lp: LPARAM) -> bool {
 /// A Claude Code hook's message (`services::claude_hooks::hook_main`). False:
 /// not one of these (the recorder's, or nothing of ours).
 unsafe fn claude_message(hwnd: HWND, lp: LPARAM) -> bool {
-    use poni_core::claude_code::{parse_message, COPYDATA_ID, MESSAGE_MAX};
+    use poni_core::claude_code::{parse_ask, parse_message, COPYDATA_ID, MESSAGE_MAX};
     let Some(cds) = (lp.0 as *const windows::Win32::System::DataExchange::COPYDATASTRUCT).as_ref() else { return false };
     let len = cds.cbData as usize;
     if cds.dwData != COPYDATA_ID {
@@ -272,7 +280,16 @@ unsafe fn claude_message(hwnd: HWND, lp: LPARAM) -> bool {
         return true;
     }
     // The bytes are the sender's only until this returns: read them now.
-    let Some(e) = parse_message(std::slice::from_raw_parts(cds.lpData as *const u8, len)) else { return true };
+    let bytes = std::slice::from_raw_parts(cds.lpData as *const u8, len);
+    if let Some(token) = parse_ask(bytes) {
+        // The request itself comes through the pipe, on its own thread.
+        if with_app(|app| app.take_ask(token.clone())).is_none() {
+            ASK_MISSED.with(|q| q.borrow_mut().push(token));
+            let _ = PostMessageW(hwnd, WM_APP_EVENT, WPARAM(0), LPARAM(0));
+        }
+        return true;
+    }
+    let Some(e) = parse_message(bytes) else { return true };
     if with_app(|app| app.on_claude_message(e.clone())).is_none() {
         CLAUDE_MISSED.with(|q| q.borrow_mut().push(e));
         let _ = PostMessageW(hwnd, WM_APP_EVENT, WPARAM(0), LPARAM(0));
@@ -474,6 +491,9 @@ pub struct App {
     game_peek_until: f64,
     /// A Claude Code notice shows over a full-screen app until then.
     claude_peek_until: f64,
+    /// How to answer each permission request in `AppState::asks`; dropped,
+    /// Claude's own prompt decides.
+    ask_handles: std::collections::HashMap<u64, services::claude_ask::AskHandle>,
     /// When a frame-rate drop last made it peek.
     game_drop_at: f64,
     /// Show over games, the readout that stays: Alt+Shift+F hid it until the
@@ -700,6 +720,7 @@ impl App {
             game_pid: None,
             game_peek_until: 0.0,
             claude_peek_until: 0.0,
+            ask_handles: Default::default(),
             game_drop_at: f64::NEG_INFINITY,
             game_hidden: false,
             peek_hotkey: false,
@@ -1044,6 +1065,17 @@ impl App {
     /// it): a notice jumps to its page or app, the download pill to its
     /// page, and the island opens.
     fn open_from_press(&mut self) {
+        // The permission card, beside its buttons: the session's window has
+        // Claude's own prompt. The request keeps waiting here too.
+        if self.mode == Mode::Ask {
+            if let Some(a) = self.st.ask_ui.shown.take().and_then(|id| self.st.asks.get(id)) {
+                let window = self.st.claude.list().iter().find(|s| s.id == a.req.session).map_or(0, |s| s.window);
+                if !shell::focus_window(window) {
+                    shell::open_claude_app();
+                }
+            }
+            return;
+        }
         // Clicking a notice jumps to its page (a new version's
         // may be waiting under a volume change or a game's readout).
         let shown = self.mode == Mode::Notice;
@@ -1115,6 +1147,9 @@ impl App {
                 for e in CLAUDE_MISSED.with(|q| std::mem::take(&mut *q.borrow_mut())) {
                     self.on_claude_message(e);
                 }
+                for t in ASK_MISSED.with(|q| std::mem::take(&mut *q.borrow_mut())) {
+                    self.take_ask(t);
+                }
                 self.request_frame();
                 Some(LRESULT(0))
             }
@@ -1156,7 +1191,7 @@ impl App {
                         let _ = TrackMouseEvent(&mut tme);
                         let _ = KillTimer(self.hwnd, TIMER_COLLAPSE);
                     }
-                    if !self.expanded && clock::mono() - self.left_at < REOPEN_S {
+                    if !self.expanded && self.st.ask_ui.shown.is_none() && clock::mono() - self.left_at < REOPEN_S {
                         // Back onto the island while it is still closing.
                         self.expand();
                     } else if !self.expanded {
@@ -1201,6 +1236,10 @@ impl App {
                         // release can't click the pill a second time.
                         self.input.pressed_id = None;
                         self.run_inline_action(a);
+                    } else if self.mode == Mode::Ask && self.input.pressed_id.is_some_and(|id| id != wid(pages::claude_ask::BODY_ID)) {
+                        // The permission card's buttons click as a page's do,
+                        // when the button comes up on them.
+                        self.cancel_hover();
                     } else if self.input.pressed_id == Some(wid(pill::diorama::BALL_ID)) {
                         // Diorama's glass ball: in hand until the button comes
                         // up, sliding with the pointer; the island neither
@@ -1760,6 +1799,8 @@ impl App {
                 }
                 if !self.hovering || self.expanded || self.grab.is_some() {
                     self.hover_arm = None;
+                } else if self.mode == Mode::Ask {
+                    // The permission card stays, to be read and answered.
                 } else if self.mode == Mode::Notice && self.st.notice.as_ref().is_some_and(|n| n.inline.is_some() || is_claude_notice(n)) {
                     // A notice with an inline pill stays put under a resting
                     // pointer so the pill can be clicked (a click on the rest
@@ -2003,6 +2044,10 @@ impl App {
         if before.theme != now.theme || before.glass_color != now.glass_color {
             self.st.accent = theme_accent(now);
         }
+        if before.claude_ask != now.claude_ask {
+            self.claude_ask_switched();
+        }
+        let now = &self.st.settings;
         if before.hide_in_fullscreen != now.hide_in_fullscreen {
             // Apply at once: show the island over the full-screen app, or hide it.
             self.on_event(AppEvent::Fullscreen(self.fullscreen_on));
@@ -2392,6 +2437,7 @@ impl App {
             }
             AppEvent::AppleMusic(status) => self.on_apple_music(status),
             AppEvent::Phone(e) => self.on_phone(e),
+            AppEvent::Ask(e) => self.on_ask(e),
             AppEvent::Autostart(on) => self.st.ui.autostart = Some(on),
             AppEvent::Addon { id, status } => {
                 // A late report from before a switch-off doesn't bring it back.
@@ -2469,7 +2515,7 @@ impl App {
     /// (Re)start the hover dwell from `p`. Not over a Claude notice: hover
     /// leaves it in place to be clicked (see [`is_claude_notice`]).
     fn arm_hover(&mut self, p: Point) {
-        if self.mode == Mode::Notice && self.st.notice.as_ref().is_some_and(is_claude_notice) {
+        if self.mode == Mode::Ask || (self.mode == Mode::Notice && self.st.notice.as_ref().is_some_and(is_claude_notice)) {
             self.hover_arm = Some(p);
             return;
         }
@@ -2783,8 +2829,9 @@ impl App {
         }
         if !on {
             self.st.claude.clear();
+            self.drop_asks();
         }
-        match services::claude_hooks::set(on) {
+        match services::claude_hooks::set(on, on && self.st.settings.claude_ask) {
             Ok(()) => {
                 pinfo!("claude: hooks {}", if on { "in place" } else { "taken out" });
                 self.st.claude_error = None;
@@ -2802,6 +2849,120 @@ impl App {
         }
     }
 
+    /// "Answer Claude's requests here" was switched: the waiting hook goes
+    /// into Claude Code's settings or out of them.
+    fn claude_ask_switched(&mut self) {
+        if self.selftest.is_some() {
+            return;
+        }
+        let on = self.st.settings.claude_ask;
+        if !on {
+            self.drop_asks();
+        }
+        if !self.st.claude_on() {
+            return;
+        }
+        match services::claude_hooks::set(true, on) {
+            Ok(()) => pinfo!("claude: permission requests {} on the island", if on { "answered" } else { "no longer answered" }),
+            Err(e) => {
+                pwarn!("claude: {e}");
+                self.st.claude_error = Some(e);
+                self.st.settings.claude_ask = !on;
+            }
+        }
+    }
+
+    /// Every waiting request goes back to Claude's own prompt.
+    fn drop_asks(&mut self) {
+        self.st.asks.clear();
+        self.ask_handles.clear();
+        self.st.ask_ui = Default::default();
+    }
+
+    /// A hook waits behind the pipe `token` with a permission request.
+    fn take_ask(&mut self, token: String) {
+        if self.st.claude_on() && self.st.settings.claude_ask {
+            services::claude_ask::take(token, self.sink.clone());
+        }
+    }
+
+    fn on_ask(&mut self, e: services::claude_ask::AskEvent) {
+        use poni_core::claude_code::{HookEvent, Kind};
+        use services::claude_ask::AskEvent;
+        match e {
+            AskEvent::New { id, req, handle } => {
+                if !(self.st.claude_on() && self.st.settings.claude_ask) {
+                    return;
+                }
+                let e = HookEvent { session: req.session.clone(), project: req.project.clone(), kind: Kind::Waiting, detail: format!("Asks to: {}", req.headline), window: 0, call: 0 };
+                if self.st.asks.push(id, *req) {
+                    self.ask_handles.insert(id, handle);
+                    // The card says it, so no "Claude is waiting" as well.
+                    self.st.claude.apply(e, self.st.now);
+                }
+            }
+            AskEvent::Gone { id } => {
+                self.settled(&[id]);
+            }
+        }
+        self.request_frame();
+    }
+
+    /// These requests don't wait any more: their cards go, and their hooks
+    /// leave without an answer.
+    fn settled(&mut self, ids: &[u64]) {
+        for id in ids {
+            self.st.asks.remove(*id);
+            self.ask_handles.remove(id);
+        }
+    }
+
+    /// The person clicked: the answer goes to the hook that asked.
+    fn answer_ask(&mut self, id: u64, a: poni_core::claude_ask::Answer) {
+        use poni_core::claude_code::{HookEvent, Kind};
+        let Some(ask) = self.st.asks.remove(id) else { return };
+        if let Some(h) = self.ask_handles.remove(&id) {
+            h.answer(a);
+        }
+        self.st.ask_ui = Default::default();
+        // The session goes on, unless it asks for something else too.
+        if self.st.asks.of_session(&ask.req.session).is_none() {
+            self.st.claude.apply(HookEvent { session: ask.req.session, project: String::new(), kind: Kind::Tool, detail: String::new(), window: 0, call: 0 }, self.st.now);
+        }
+    }
+
+    /// Put a request's card on the island for its time.
+    fn show_ask(&mut self, id: u64) {
+        let secs = if self.fullscreen_on { CLAUDE_PEEK_S } else { ASK_S };
+        self.st.ask_ui.show(id, self.st.now + secs);
+        if self.fullscreen_on {
+            self.claude_over_fullscreen();
+        }
+        self.request_frame();
+    }
+
+    /// The card's time, and the next request's turn: each comes up by itself
+    /// once, when the island is closed and somebody is there.
+    fn tick_asks(&mut self, now: f64) {
+        if let Some(id) = self.st.ask_ui.shown {
+            if self.st.asks.get(id).is_none() {
+                self.st.ask_ui = Default::default();
+            } else if !self.expanded && now >= self.st.ask_ui.until {
+                if self.hovering || self.input.down {
+                    // Not from under the pointer.
+                    self.st.ask_ui.until = now + 1.0;
+                } else {
+                    self.st.ask_ui = Default::default();
+                }
+            }
+        }
+        if self.st.ask_ui.shown.is_none() && !self.expanded && !self.locked && !self.display_off {
+            if let Some(id) = self.st.asks.raise_next() {
+                self.show_ask(id);
+            }
+        }
+    }
+
     /// A Claude Code session's event, from its hook: the session table, and
     /// a notice when one starts waiting or finishes.
     fn on_claude_message(&mut self, e: poni_core::claude_code::HookEvent) {
@@ -2813,6 +2974,14 @@ impl App {
         let project = if e.project.is_empty() { "Claude Code".to_string() } else { e.project.clone() };
         let open = Some(NoticeAction::OpenPage(PageKind::Claude));
         let session = e.session.clone();
+        // Its permission requests this settles: the call ran, or the turn moved on.
+        use poni_core::claude_code::Kind;
+        let settled: Vec<u64> = match e.kind {
+            Kind::Tool => self.st.asks.tool_ran(&session, e.call).into_iter().collect(),
+            Kind::Prompt | Kind::Stop | Kind::End | Kind::Start => self.st.asks.session_moved_on(&session),
+            Kind::Doing | Kind::Waiting => Vec::new(),
+        };
+        self.settled(&settled);
         let change = self.st.claude.apply(e, self.st.now);
         // A finished session's notice brings its window forward when clicked.
         let window = self.st.claude.list().iter().find(|s| s.id == session).map_or(0, |s| s.window);
@@ -2832,15 +3001,20 @@ impl App {
             if let Some(n) = self.st.notice.as_mut() {
                 n.until = n.until.min(self.st.now + CLAUDE_PEEK_S);
             }
-            self.claude_peek_until = self.st.now + CLAUDE_PEEK_S;
-            unsafe {
-                SetTimer(self.hwnd, TIMER_CLAUDE_PEEK, (CLAUDE_PEEK_S * 1000.0) as u32, None);
-            }
-            self.apply_fullscreen(clock::mono());
-            let above = services::fullscreen::window_above(self.hwnd);
-            pinfo!("claude: notice over a full-screen app (shown {}, covered by {})", !self.fullscreen_hidden, above.as_deref().unwrap_or("nothing"));
+            self.claude_over_fullscreen();
         }
         self.request_frame();
+    }
+
+    /// Show the island over the full-screen app in front for a few seconds.
+    fn claude_over_fullscreen(&mut self) {
+        self.claude_peek_until = self.st.now + CLAUDE_PEEK_S;
+        unsafe {
+            SetTimer(self.hwnd, TIMER_CLAUDE_PEEK, (CLAUDE_PEEK_S * 1000.0) as u32, None);
+        }
+        self.apply_fullscreen(clock::mono());
+        let above = services::fullscreen::window_above(self.hwnd);
+        pinfo!("claude: notice over a full-screen app (shown {}, covered by {})", !self.fullscreen_hidden, above.as_deref().unwrap_or("nothing"));
     }
 
     fn on_recorder_message(&mut self, m: poni_core::recorder::Message, sender: isize) -> bool {
@@ -3266,6 +3440,7 @@ impl App {
                 self.st.notice = None;
             }
         }
+        self.tick_asks(now);
         // The island is free for a waiting notice: not hidden, nobody away, closed and quiet.
         // The first frame counts (the window shows at its end).
         let free = !self.fullscreen_hidden && !self.locked && !self.display_off && !self.expanded && self.st.notice.is_none();
@@ -3751,6 +3926,9 @@ impl App {
         if let Some(n) = &self.st.notice {
             consider(n.until);
         }
+        if let Some(t) = pages::claude_ask::next_wake(&self.st) {
+            consider(t + 0.005);
+        }
         // Claude Code sessions change by themselves only when one goes quiet
         // (idle after a while, forgotten later): one wake at the next such
         // moment, none while no session is known.
@@ -3973,6 +4151,11 @@ impl App {
                     if let Some(s) = self.services.as_ref() {
                         s.set_output(id);
                     }
+                }
+                Command::AnswerAsk(id, a) => self.answer_ask(id, a),
+                Command::ReviewAsk(id) => {
+                    self.collapse();
+                    self.show_ask(id);
                 }
                 Command::FocusClaude(w) => {
                     if !shell::focus_window(w) {
@@ -4344,6 +4527,161 @@ impl App {
         self.st.settings = before;
         self.settings_changed(&now);
         seen
+    }
+
+    /// The permission card used through the island's own mouse messages.
+    /// Each line: what was done, whether it did what it should.
+    pub fn selftest_ask_clicks(&mut self) -> Vec<(&'static str, bool)> {
+        use crate::ui::wid_n;
+        use poni_core::claude_ask::{parse, Answer};
+        use std::sync::{Arc, Mutex};
+        type Slot = Arc<Mutex<Option<Answer>>>;
+        let on = self.st.addons.insert(poni_core::addons::CLAUDE_CODE.id, AddonStatus::Ready);
+        self.drop_asks();
+        let raw = |cmd: &str| {
+            format!(
+                r#"{{"session_id":"t","cwd":"C:/t","hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{{"command":"{cmd}"}},"permission_suggestions":[{{"type":"addRules","behavior":"allow","destination":"localSettings","rules":[{{"toolName":"Bash","ruleContent":"ls"}}]}}]}}"#
+            )
+        };
+        let mut t = clock::mono().max(self.st.now) + 1.0;
+        let mut frames = |app: &mut App, secs: f64| {
+            for _ in 0..(secs * 60.0).ceil() as usize {
+                t += 1.0 / 60.0;
+                clock::hold(Some(t));
+                app.frame(&mut Vec::new(), None);
+            }
+        };
+        let add = |app: &mut App, id: u64, cmd: &str| -> Option<Slot> {
+            let (handle, slot) = services::claude_ask::AskHandle::loose()?;
+            app.st.asks.push(id, parse(raw(cmd).as_bytes())?).then_some(())?;
+            app.ask_handles.insert(id, handle);
+            Some(slot)
+        };
+        let send = |app: &mut App, msg: u32, p: Point| {
+            let s = app.gfx.scale();
+            let lp = LPARAM(((((p.y * s).round() as i32 & 0xffff) << 16) | ((p.x * s).round() as i32 & 0xffff)) as isize);
+            app.handle_island(msg, WPARAM(0), lp, &mut Vec::new());
+        };
+        let at = |app: &App, what: &str, id: u64| app.selftest_hit_center(wid_n(what, id));
+        let got = |s: &Option<Slot>| s.as_ref().and_then(|s| s.lock().ok().and_then(|a| *a));
+        let long = (0..60).map(|i| format!("echo {i}")).collect::<Vec<_>>().join("\\n");
+        let mut out = Vec::new();
+
+        // The first card: a press before the half second is over.
+        let (one, two) = (add(self, 9001, "ls"), add(self, 9002, "ls -a"));
+        frames(self, 0.3);
+        out.push(("a request comes up by itself", self.mode == Mode::Ask && self.st.ask_ui.shown == Some(9001)));
+        let early = self.selftest_hit_center(wid("ask.asleep"));
+        out.push(("its buttons sleep at first", early.is_some() && at(self, "ask.allow", 9001).is_none()));
+        // (The leftmost sleeping button; Allow's place is tried once it is awake.)
+        if let Some(p) = early {
+            send(self, WM_LBUTTONDOWN, p);
+            frames(self, 0.6);
+            send(self, WM_LBUTTONUP, p);
+            frames(self, 0.05);
+        }
+        out.push(("a press begun early does nothing", got(&one).is_none() && self.st.asks.list().len() == 2 && !self.expanded));
+        let allow = at(self, "ask.allow", 9001);
+        if let Some(p) = allow {
+            // Pressed on this card, let go after the next one took its place.
+            send(self, WM_LBUTTONDOWN, p);
+            self.settled(&[9001]);
+            frames(self, 0.7);
+            send(self, WM_LBUTTONUP, p);
+            frames(self, 0.05);
+        }
+        out.push(("a press on one card never answers the next", allow.is_some() && got(&one).is_none() && got(&two).is_none() && self.st.ask_ui.shown == Some(9002)));
+        if let Some(p) = at(self, "ask.always", 9002) {
+            send(self, WM_LBUTTONDOWN, p);
+            send(self, WM_LBUTTONUP, p);
+            frames(self, 0.1);
+        }
+        out.push(("Always… only shows the rule", got(&two).is_none() && self.st.ask_ui.always && at(self, "ask.confirm", 9002).is_none()));
+        frames(self, 0.6);
+        if let Some(p) = at(self, "ask.confirm", 9002) {
+            send(self, WM_LBUTTONDOWN, p);
+            send(self, WM_LBUTTONUP, p);
+            frames(self, 0.05);
+        }
+        out.push(("Always allow answers always", got(&two) == Some(Answer::Always) && self.st.asks.is_empty()));
+        // A command longer than the card.
+        let three = add(self, 9003, &long);
+        frames(self, 1.0);
+        out.push(("Allow sleeps until the end was seen", at(self, "ask.allow", 9003).is_none() && at(self, "ask.deny", 9003).is_some()));
+        self.input.wheel = -100.0;
+        frames(self, 0.1);
+        if let Some(p) = at(self, "ask.allow", 9003) {
+            send(self, WM_LBUTTONDOWN, p);
+            send(self, WM_LBUTTONUP, p);
+            frames(self, 0.05);
+        }
+        out.push(("then Allow answers once", got(&three) == Some(Answer::Allow)));
+        let four = add(self, 9004, "ls");
+        frames(self, 1.0);
+        if let Some(p) = at(self, "ask.deny", 9004) {
+            send(self, WM_LBUTTONDOWN, p);
+            send(self, WM_LBUTTONUP, p);
+            frames(self, 0.05);
+        }
+        out.push(("Deny denies", got(&four) == Some(Answer::Deny)));
+        // Nobody answers: the card goes, the request stays.
+        let five = add(self, 9005, "ls");
+        self.selftest_hover(None);
+        frames(self, ASK_S + 1.0);
+        out.push(("an ignored card goes unanswered", got(&five).is_none() && self.mode != Mode::Ask && self.st.asks.get(9005).is_some()));
+        // Answered in Claude's own prompt: the call ran, or the turn moved on.
+        use poni_core::claude_code::{HookEvent, Kind};
+        let event = |kind: Kind, session: &str, call: u64| HookEvent { session: session.into(), project: "t".into(), kind, detail: String::new(), window: 0, call };
+        let six = add(self, 9006, "ls -l");
+        frames(self, 0.2);
+        let call = self.st.asks.get(9006).map_or(0, |a| a.req.call);
+        self.on_claude_message(event(Kind::Tool, "t", call ^ 1));
+        self.on_claude_message(event(Kind::Tool, "other", call));
+        let kept = self.st.asks.get(9006).is_some();
+        self.on_claude_message(event(Kind::Tool, "t", call));
+        frames(self, 0.2);
+        let ran = self.st.asks.get(9006).is_none() && self.st.asks.get(9005).is_some() && !self.ask_handles.contains_key(&9006) && self.mode != Mode::Ask;
+        out.push(("the call that ran takes its card away", call != 0 && kept && ran && got(&six).is_none()));
+        self.on_claude_message(event(Kind::Stop, "t", 0));
+        out.push(("the turn's end takes the rest", self.st.asks.is_empty() && self.ask_handles.is_empty() && got(&five).is_none()));
+        self.drop_asks();
+        self.st.notice = None;
+        self.st.claude.clear();
+        self.st.addons.insert(poni_core::addons::CLAUDE_CODE.id, on.unwrap_or(AddonStatus::Off));
+        clock::hold(None);
+        out
+    }
+
+    /// Debug builds only: answer the permission requests that real hook
+    /// processes bring, through the island's own mouse messages. The answer
+    /// is the word in the request ("answer-deny", "-always", "-none"; else
+    /// allow). A release build has nothing that answers by itself.
+    #[cfg(debug_assertions)]
+    pub fn selftest_serve_asks(&mut self) {
+        use crate::ui::wid_n;
+        self.st.addons.insert(poni_core::addons::CLAUDE_CODE.id, AddonStatus::Ready);
+        self.st.settings.claude_ask = true;
+        self.frame(&mut Vec::new(), None);
+        let Some(a) = self.st.ask_ui.shown.and_then(|id| self.st.asks.get(id)) else { return };
+        let (id, text) = (a.id, a.req.text.clone());
+        let button = if text.contains("answer-none") {
+            return;
+        } else if text.contains("answer-deny") {
+            "ask.deny"
+        } else if self.st.ask_ui.always {
+            "ask.confirm"
+        } else if text.contains("answer-always") {
+            "ask.always"
+        } else {
+            "ask.allow"
+        };
+        match self.selftest_hit_center(wid_n(button, id)) {
+            Some(p) => {
+                self.selftest_press(p);
+                self.frame(&mut Vec::new(), None);
+            }
+            None => self.input.wheel = -100.0,
+        }
     }
 
     pub fn selftest_close_settings(&mut self) {

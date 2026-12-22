@@ -627,12 +627,27 @@ fn seed_outputs(st: &mut AppState, scene: Scene) {
     st.ui.outputs_open = scene == Scene::MediaOutputs;
 }
 
+/// The permission cards pictured.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AskScene {
+    /// A command, two more waiting.
+    Command,
+    /// Its second step: the lasting rule.
+    Always,
+    /// A script that scrolls.
+    Long,
+    /// An edit, with a character that would hide something.
+    Edit,
+}
+
 /// Claude Code's scenes: the add-on on, with one session waiting, one
 /// working and one done; every other scene has it off and no sessions.
 fn seed_claude(st: &mut AppState, scene: Scene) {
     use poni_core::claude_code::{HookEvent, Kind};
     st.claude.clear();
-    let on = matches!(scene, Scene::Page(PageKind::Claude) | Scene::ClaudeActivity);
+    let on = matches!(scene, Scene::Page(PageKind::Claude) | Scene::ClaudeActivity | Scene::ClaudeAsk(_));
+    st.asks.clear();
+    st.ask_ui = Default::default();
     st.addons.insert(poni_core::addons::CLAUDE_CODE.id, if on { AddonStatus::Ready } else { AddonStatus::Off });
     if !on {
         return;
@@ -647,7 +662,35 @@ fn seed_claude(st: &mut AppState, scene: Scene) {
         ("3", "api-server", Kind::Waiting, "Claude needs your permission to use Bash", 20.0),
     ];
     for (id, project, kind, detail, ago) in events {
-        st.claude.apply(HookEvent { session: id.into(), project: project.into(), kind, detail: detail.into(), window: 0 }, now - ago);
+        st.claude.apply(HookEvent { session: id.into(), project: project.into(), kind, detail: detail.into(), window: 0, call: 0 }, now - ago);
+    }
+    // Permission requests: the waiting session's in its tab, and the card.
+    let ask = |tool: &str, input: serde_json::Value, rules: &[&str]| {
+        let mut v = serde_json::json!({"session_id": "3", "cwd": "C:/code/api-server", "hook_event_name": "PermissionRequest", "tool_name": tool, "tool_input": input});
+        if !rules.is_empty() {
+            let rules: Vec<_> = rules.iter().map(|r| serde_json::json!({"toolName": tool, "ruleContent": r})).collect();
+            v["permission_suggestions"] = serde_json::json!([{"type": "addRules", "behavior": "allow", "destination": "localSettings", "rules": rules}]);
+        }
+        poni_core::claude_ask::parse(v.to_string().as_bytes())
+    };
+    let test = ask("Bash", serde_json::json!({"command": "npm run test -- --watch=false", "description": "Run the test suite"}), &["npm run test:*"]);
+    let script: String = std::iter::once(format!("$out = \"C:/build/{}\"\n", "very-long-folder-name-without-a-single-space/".repeat(4))).chain((1..=14).map(|i| format!("Copy-Item ./cursors/{i}.cur $out -Force\n"))).collect();
+    let list = match scene {
+        Scene::Page(_) => vec![test],
+        Scene::ClaudeAsk(AskScene::Command) => vec![test.clone(), test.clone(), test],
+        Scene::ClaudeAsk(AskScene::Always) => vec![test],
+        Scene::ClaudeAsk(AskScene::Long) => vec![ask("PowerShell", serde_json::json!({"command": script, "description": "Copy the cursors"}), &[])],
+        Scene::ClaudeAsk(AskScene::Edit) => vec![ask("Edit", serde_json::json!({"file_path": "C:\\code\\api-server\\src\\login.rs", "old_string": "let limit = None;", "new_string": "let limit = Some(5);\u{202E}"}), &[])],
+        _ => Vec::new(),
+    };
+    for (i, r) in list.into_iter().flatten().enumerate() {
+        st.asks.push(i as u64 + 1, r);
+        st.asks.raise_next();
+    }
+    if let Scene::ClaudeAsk(k) = scene {
+        st.ask_ui.show(1, now + 3600.0);
+        st.ask_ui.always = k == AskScene::Always;
+        st.ask_ui.ready_at = Some(0.0);
     }
 }
 
@@ -822,6 +865,8 @@ enum Scene {
     DownloadActivity,
     /// The closed island while a Claude Code session waits for the person.
     ClaudeActivity,
+    /// A permission request's card.
+    ClaudeAsk(AskScene),
     /// The music page with its list of output devices open.
     MediaOutputs,
     /// Notifications (the Store copy): a WhatsApp message on the closed island...
@@ -1014,6 +1059,10 @@ const SCENES: &[Scene] = &[
     // one of them waits.
     Scene::Page(PageKind::Claude),
     Scene::ClaudeActivity,
+    Scene::ClaudeAsk(AskScene::Command),
+    Scene::ClaudeAsk(AskScene::Always),
+    Scene::ClaudeAsk(AskScene::Long),
+    Scene::ClaudeAsk(AskScene::Edit),
     // Notifications (the Store copy): a message on the closed island (shown,
     // and waiting for Show), then its page once Windows allows it, before
     // Windows was asked, and with no package.
@@ -1123,6 +1172,7 @@ impl Scene {
             Scene::AddonsDownloader => "page-addons-downloader".into(),
             Scene::DownloadActivity => "download-activity".into(),
             Scene::ClaudeActivity => "claude-activity".into(),
+            Scene::ClaudeAsk(k) => format!("claude-ask-{}", format!("{k:?}").to_lowercase()),
             Scene::MediaOutputs => "page-media-outputs".into(),
             Scene::MessageNotice => "message-notice".into(),
             Scene::MessageHidden => "message-hidden-notice".into(),
@@ -1994,6 +2044,13 @@ impl SelfTest {
 
     /// Called every ~50 ms; returns Some(exit code) when finished.
     pub fn step(&mut self, app: &mut App) -> Option<i32> {
+        // PONI_SELFTEST_SERVE_ASKS=<seconds>: no scenes, just an island that
+        // answers real hook processes (debug builds only).
+        #[cfg(debug_assertions)]
+        if let Some(secs) = std::env::var("PONI_SELFTEST_SERVE_ASKS").ok().and_then(|v| v.trim().parse::<f64>().ok()) {
+            app.selftest_serve_asks();
+            return (self.t0.elapsed().as_secs_f64() > secs).then_some(0);
+        }
         if !self.dpi_applied {
             let (ok, detail) = app.selftest_phone_drop();
             self.checks.push(check("phone-drop-server", ok, detail));
@@ -2165,7 +2222,14 @@ impl SelfTest {
                         if section == crate::settings_window::Section::Appearance {
                             (app.st.settings.theme, app.st.settings.glass_color) = (Theme::Glass, poni_core::look::GLASS_COLORS[0].1.into());
                         }
+                        // Pop-ups with Claude Code's switch.
+                        let claude = poni_core::addons::CLAUDE_CODE.id;
+                        let had = app.st.addons.get(claude).copied();
+                        if section.key() == "popups" {
+                            app.st.addons.insert(claude, AddonStatus::Ready);
+                        }
                         let (w, h, px) = app.selftest_settings_shot(section, light);
+                        app.st.addons.insert(claude, had.unwrap_or(AddonStatus::Off));
                         (app.st.settings.theme, app.st.settings.glass_color) = looks;
                         app.st.settings.set_addon(poni_core::addons::AI_USAGE.id, was);
                         let name = format!("settings-window-{}{}", section.key(), if light { "-light" } else { "" });
@@ -2265,6 +2329,9 @@ impl SelfTest {
                         let cyan = poni_core::look::to_hex(poni_core::look::from_hsl(0.5, 0.89, 0.894));
                         self.checks.push(check("glass-colour-panel", seen == ["#D6CCFC", cyan.as_str(), cyan.as_str(), "#FFB3A7"], format!("{seen:?}")));
                         app.selftest_close_settings();
+                        let clicks = app.selftest_ask_clicks();
+                        let bad: Vec<&str> = clicks.iter().filter(|c| !c.1).map(|c| c.0).collect();
+                        self.checks.push(check("claude-ask-clicks", clicks.len() == 12 && bad.is_empty(), if bad.is_empty() { format!("{} ways to click", clicks.len()) } else { format!("wrong: {}", bad.join("; ")) }));
                         self.phase = self.after_window(now);
                     }
                 }
