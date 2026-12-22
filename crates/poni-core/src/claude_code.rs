@@ -28,6 +28,8 @@ pub const IDLE_AFTER: f64 = 20.0 * 60.0;
 /// `SessionEnd`).
 pub const FORGET_AFTER: f64 = 6.0 * 3600.0;
 /// The table keeps at most this many sessions; the oldest goes first.
+/// A Stop this soon after the session's last event is the same finish.
+pub const STOP_AGAIN_AFTER: f64 = 2.0;
 pub const MAX_SESSIONS: usize = 32;
 const PROJECT_MAX: usize = 64;
 const SESSION_MAX: usize = 80;
@@ -269,6 +271,7 @@ impl Sessions {
             Kind::Stop => State::Done,
         };
         let prev = old.as_ref().map(|s| s.state);
+        let prev_seen = old.as_ref().map_or(f64::NEG_INFINITY, |s| s.seen_at);
         let mut s = old.unwrap_or(Session { id: e.session, project: String::new(), task: String::new(), action: String::new(), window: 0, state, changed_at: now, seen_at: now });
         if !e.project.is_empty() {
             s.project = e.project;
@@ -294,7 +297,10 @@ impl Sessions {
         self.list.truncate(MAX_SESSIONS);
         match state {
             State::Waiting if prev != Some(State::Waiting) => Change::NowWaiting,
-            State::Done if prev != Some(State::Done) => Change::NowDone,
+            // Every turn ends with one Stop, also a turn that began without a
+            // prompt (Claude carrying on by itself after a background task):
+            // a Stop after a Stop is a new finish unless it comes right after.
+            State::Done if prev != Some(State::Done) || now - prev_seen >= STOP_AGAIN_AFTER => Change::NowDone,
             _ => Change::None,
         }
     }
@@ -558,6 +564,8 @@ mod tests {
         s.apply(HookEvent { detail: "Running: tests".into(), ..ev(Kind::Doing) }, 4.5);
         assert_eq!(s.list()[0].action, "Running: tests");
         assert_eq!(s.apply(ev(Kind::Stop), 5.0), Change::NowDone);
+        assert_eq!(s.apply(ev(Kind::Stop), 5.5), Change::None, "a repeated Stop at once");
+        assert_eq!(s.apply(ev(Kind::Stop), 30.0), Change::NowDone, "a turn with no prompt or tool");
         assert_eq!(s.list()[0].action, "", "done: no action");
         assert_eq!(s.active(5.0), 0);
         assert_eq!(s.list()[0].project, "island");

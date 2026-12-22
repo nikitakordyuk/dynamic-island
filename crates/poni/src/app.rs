@@ -1747,7 +1747,12 @@ impl App {
                 }
             }
             TIMER_RAISE => {
-                self.raises_left = self.raises_left.saturating_sub(1);
+                // Over a full-screen app a Claude notice keeps its place on
+                // top for all its seconds: a borderless app may take the top
+                // of the topmost band back after the first raises.
+                if clock::mono() >= self.claude_peek_until {
+                    self.raises_left = self.raises_left.saturating_sub(1);
+                }
                 if self.shown && !self.fullscreen_hidden {
                     self.raise_if_covered();
                 } else {
@@ -2803,6 +2808,8 @@ impl App {
                 SetTimer(self.hwnd, TIMER_CLAUDE_PEEK, (CLAUDE_PEEK_S * 1000.0) as u32, None);
             }
             self.apply_fullscreen(clock::mono());
+            let above = services::fullscreen::window_above(self.hwnd);
+            pinfo!("claude: notice over a full-screen app (shown {}, covered by {})", !self.fullscreen_hidden, above.as_deref().unwrap_or("nothing"));
         }
         self.request_frame();
     }

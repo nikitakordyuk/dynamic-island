@@ -78,13 +78,19 @@ user can leave a session running and get back to it when it needs them, without 
 
 - **R14.** WHEN a session starts waiting or finishes while a full-screen app is in front (a game, a video, F11) THE
   SYSTEM SHALL show the island with the notice over it for 4 seconds, then hide the island again (revision 5).
-  Exclusive full-screen games, which no window can cover, are out of reach.
+  Exclusive full-screen games, which no window can cover, are out of reach. The island keeps raising itself for all
+  4 seconds (a borderless app may take the top back), and the log names the window above it (revision 7).
   - Verified: [ ] built; not tried over a full-screen app
 
 - **R15.** WHILE a Claude notice (waiting or finished) shows THE SYSTEM SHALL NOT open the island when the pointer
   rests on it, so the notice can be clicked (R12, R13); when the notice ends, hover opens the island again on the
   pointer's next move (revision 6).
   - Verified: [ ] built; not tried by hand
+
+- **R16.** WHEN a session's Stop comes 2 seconds or more after its last event THE SYSTEM SHALL count it as a new
+  finish (a notice), also when the session was already done: a turn may begin without a prompt (Claude carrying on
+  after a background task) and use no tool (revision 7).
+  - Verified: [x] `sessions_follow_events` (a repeated Stop at once: no notice; 25 s later: a notice)
 
 ## Non-functional requirements
 - Nothing runs at rest: no polling, no file watching, no timer while no session is active. The island only reacts
