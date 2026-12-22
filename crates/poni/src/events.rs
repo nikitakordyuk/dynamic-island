@@ -93,6 +93,10 @@ pub enum AppEvent {
     /// Master volume changed (0..=1).
     Volume { level: f32, muted: bool },
     Power(PowerState),
+    /// The active output devices and the default's id (`services::audio`).
+    Outputs { list: Vec<crate::services::audio::Output>, default: Option<String> },
+    /// Making a device the default output failed.
+    OutputFailed,
     Bluetooth { name: String, connected: bool, battery: Option<u8>, audio: bool },
     /// A full-screen app took over (or left) the island's monitor. `true` is
     /// sent again when another window comes to the foreground while the

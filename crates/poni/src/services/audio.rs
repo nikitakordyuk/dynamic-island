@@ -9,6 +9,11 @@
 //! the worker; the worker re-binds to the new endpoint (Core Audio forbids
 //! (un)registering from inside its own callbacks) and reports its state.
 //!
+//! The same worker lists the output devices for the music page's sound
+//! output button (`AppEvent::Outputs`, at start and on each device change
+//! Windows reports) and makes one the default (`IPolicyConfig`,
+//! `services::policy_config`).
+//!
 //! Idle cost: the worker sleeps in a blocking `recv`; nothing polls.
 
 use crate::events::{AppEvent, EventSink};
@@ -28,6 +33,15 @@ use windows::Win32::UI::Shell::PropertiesSystem::PROPERTYKEY;
 
 /// How long `Drop` waits for the worker to unregister before detaching it.
 const STOP_TIMEOUT: Duration = Duration::from_millis(800);
+
+/// An active output device, as Windows Settings lists it: its name
+/// ("Speakers") and the device ("JBL Flip 7").
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Output {
+    pub id: String,
+    pub name: String,
+    pub device: String,
+}
 
 /// Master-volume watcher. Dropping it unregisters every callback.
 pub struct AudioService {
@@ -52,6 +66,13 @@ impl AudioService {
     }
 }
 
+impl AudioService {
+    /// Make `id` Windows' default output (asynchronously, on the worker).
+    pub fn set_default(&self, id: String) {
+        let _ = self.tx.send(Msg::SetDefault(id));
+    }
+}
+
 impl Drop for AudioService {
     fn drop(&mut self) {
         let _ = self.tx.send(Msg::Shutdown);
@@ -69,6 +90,10 @@ impl Drop for AudioService {
 enum Msg {
     /// The default render endpoint (console or multimedia role) changed.
     DefaultChanged,
+    /// A device was added, removed or changed state: list them again.
+    DevicesChanged,
+    /// The music page picked a device to play sound on.
+    SetDefault(String),
     Shutdown,
 }
 
@@ -144,14 +169,17 @@ struct DeviceClient {
 
 impl IMMNotificationClient_Impl for DeviceClient_Impl {
     fn OnDeviceStateChanged(&self, _id: &PCWSTR, _state: DEVICE_STATE) -> Result<()> {
+        let _ = self.tx.send(Msg::DevicesChanged);
         Ok(())
     }
 
     fn OnDeviceAdded(&self, _id: &PCWSTR) -> Result<()> {
+        let _ = self.tx.send(Msg::DevicesChanged);
         Ok(())
     }
 
     fn OnDeviceRemoved(&self, _id: &PCWSTR) -> Result<()> {
+        let _ = self.tx.send(Msg::DevicesChanged);
         Ok(())
     }
 
@@ -242,24 +270,38 @@ fn worker(sink: EventSink, rx: Receiver<Msg>, client_tx: Sender<Msg>) {
     let gate = Arc::new(Gate { sink, state: Mutex::new(GateState { generation: 0, last: None }) });
     // The first report doubles as the initial state, which the app shows silently.
     let mut binding = rebind(&enumerator, &gate, None);
+    report_outputs(&enumerator, &gate.sink);
 
-    while let Ok(msg) = rx.recv() {
-        match msg {
-            Msg::Shutdown => break,
-            Msg::DefaultChanged => {
-                // One switch fires once per role; handle the burst once.
-                let mut shutdown = false;
-                while let Ok(m) = rx.try_recv() {
-                    if matches!(m, Msg::Shutdown) {
-                        shutdown = true;
-                        break;
+    while let Ok(first) = rx.recv() {
+        // One switch fires once per role, a plug-in several times: handle
+        // the burst once.
+        let mut burst = vec![first];
+        while let Ok(m) = rx.try_recv() {
+            burst.push(m);
+        }
+        if burst.iter().any(|m| matches!(m, Msg::Shutdown)) {
+            break;
+        }
+        let mut default_changed = false;
+        let mut devices_changed = false;
+        for m in burst {
+            match m {
+                Msg::DefaultChanged => default_changed = true,
+                Msg::DevicesChanged => devices_changed = true,
+                Msg::SetDefault(id) => {
+                    if let Err(e) = crate::services::policy_config::set_default(&id) {
+                        crate::pwarn!("audio: switching the output failed ({e})");
+                        gate.sink.send(AppEvent::OutputFailed);
                     }
                 }
-                if shutdown {
-                    break;
-                }
-                binding = rebind(&enumerator, &gate, binding);
+                Msg::Shutdown => {}
             }
+        }
+        if default_changed {
+            binding = rebind(&enumerator, &gate, binding);
+        }
+        if default_changed || devices_changed {
+            report_outputs(&enumerator, &gate.sink);
         }
     }
 
@@ -324,6 +366,43 @@ fn bind(device: &IMMDevice, id: String, gate: &Arc<Gate>, generation: u32) -> Re
     let callback: IAudioEndpointVolumeCallback = VolumeCallback { gate: Arc::clone(gate), generation }.into();
     unsafe { volume.RegisterControlChangeNotify(&callback)? };
     Ok(Binding { id, volume, callback })
+}
+
+/// Send the active output devices and the default's id.
+fn report_outputs(enumerator: &IMMDeviceEnumerator, sink: &EventSink) {
+    let (list, default) = outputs(enumerator);
+    sink.send(AppEvent::Outputs { list, default });
+}
+
+/// `PKEY_Device_DeviceDesc` ("Speakers") and `PKEY_DeviceInterface_FriendlyName`
+/// ("JBL Flip 7"), written out here so no other Windows feature is needed.
+const PKEY_DEVICE_DESC: PROPERTYKEY = PROPERTYKEY { fmtid: windows::core::GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0), pid: 2 };
+const PKEY_INTERFACE_NAME: PROPERTYKEY = PROPERTYKEY { fmtid: windows::core::GUID::from_u128(0x026e516e_b814_414b_83cd_856d6fef4822), pid: 2 };
+
+/// The active output devices, as Settings lists them, and the default's id.
+fn outputs(enumerator: &IMMDeviceEnumerator) -> (Vec<Output>, Option<String>) {
+    use windows::Win32::Media::Audio::DEVICE_STATE_ACTIVE;
+    use windows::Win32::System::Com::STGM_READ;
+    let default = unsafe { enumerator.GetDefaultAudioEndpoint(eRender, eConsole) }.ok().map(|d| device_id(&d)).filter(|id| !id.is_empty());
+    let mut list = Vec::new();
+    let Ok(all) = (unsafe { enumerator.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE) }) else { return (list, default) };
+    let n = unsafe { all.GetCount() }.unwrap_or(0);
+    for i in 0..n {
+        let Ok(device) = (unsafe { all.Item(i) }) else { continue };
+        let id = device_id(&device);
+        if id.is_empty() {
+            continue;
+        }
+        let (name, dev) = match unsafe { device.OpenPropertyStore(STGM_READ) } {
+            Ok(props) => {
+                let read = |k: &PROPERTYKEY| unsafe { props.GetValue(k) }.map(|v| v.to_string()).unwrap_or_default();
+                (read(&PKEY_DEVICE_DESC), read(&PKEY_INTERFACE_NAME))
+            }
+            Err(_) => (String::new(), String::new()),
+        };
+        list.push(Output { id, name, device: dev });
+    }
+    (list, default)
 }
 
 /// The endpoint id string ("" if it cannot be read).

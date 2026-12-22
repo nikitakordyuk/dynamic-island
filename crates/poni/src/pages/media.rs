@@ -304,10 +304,12 @@ pub fn height(st: &AppState) -> f32 {
     if let Some(h) = crate::pill::music::height(st) {
         return h;
     }
-    if st.media.is_some() {
-        H_SESSION
+    let base = if st.media.is_some() { H_SESSION } else { H_EMPTY };
+    // The list of output devices may need more room than the player.
+    if st.ui.outputs_open {
+        base.max(outputs_h(st.outputs.len()))
     } else {
-        H_EMPTY
+        base
     }
 }
 
@@ -322,8 +324,111 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
     } else {
         let r = Rect::new(area.x, area.y, area.w, H_EMPTY);
         super::empty_state(ui, r, Icon::Music, "Nothing playing", "Play music in Spotify, a browser or any media app");
+        output_button(ui, st, area.right(), area.y);
     }
     put_anim(a);
+    if OUTPUT_TOGGLED.with(|t| t.replace(false)) {
+        st.ui.outputs_open = !st.ui.outputs_open;
+    }
+    if st.ui.outputs_open {
+        draw_outputs(ui, st, area);
+    }
+}
+
+// ---------------------------------------------------------------- sound output
+
+const OUT_ROW_H: f32 = 40.0;
+const OUT_PAD: f32 = 8.0;
+const OUT_BTN_H: f32 = SOURCE_H;
+const OUT_LABEL_MAX: f32 = 160.0;
+
+/// The list's height for `n` devices.
+fn outputs_h(n: usize) -> f32 {
+    n.max(1) as f32 * OUT_ROW_H + 2.0 * OUT_PAD
+}
+
+/// The output button's text: the current device ("JBL Flip 7"), else its
+/// name ("Speakers"); `None` until the audio worker has reported.
+pub(crate) fn output_label(st: &AppState) -> Option<String> {
+    let id = st.output_default.as_ref()?;
+    let o = st.outputs.iter().find(|o| &o.id == id)?;
+    let text = if o.device.is_empty() { &o.name } else { &o.device };
+    (!text.is_empty()).then(|| text.clone())
+}
+
+/// The speaker and the current device, right-aligned to `right` on the line
+/// at `y`; a click opens the list. Returns the width it takes (0: none yet).
+fn output_button(ui: &mut Ui, st: &AppState, right: f32, y: f32) -> f32 {
+    let Some(label) = output_label(st) else { return 0.0 };
+    let ts = TextStyle::footnote().color(palette::TEXT_DIM);
+    let tw = ui.c.measure(&label, &ts, OUT_LABEL_MAX).0.ceil().min(OUT_LABEL_MAX);
+    let icon = 14.0;
+    let w = 6.0 + icon + 5.0 + tw + 8.0;
+    let r = Rect::new(right - w, y, w, OUT_BTN_H);
+    let resp = ui.button(wid("media_output"), r);
+    if resp.hovered || st.ui.outputs_open {
+        ui.c.fill_rrect(r, OUT_BTN_H / 2.0, if resp.pressed { palette::SURFACE_PRESSED } else { palette::SURFACE_HOVER });
+    }
+    ui.c.icon(Icon::Volume, Rect::new(r.x + 6.0, y + (OUT_BTN_H - icon) / 2.0, icon, icon), palette::TEXT_DIM);
+    ui.c.text(&label, Rect::new(r.x + 6.0 + icon + 5.0, y, tw, OUT_BTN_H), &ts);
+    if resp.clicked {
+        OUTPUT_TOGGLED.with(|t| t.set(true));
+    }
+    w
+}
+
+thread_local! {
+    /// The output button was clicked this frame (the page draws it while it
+    /// borrows the media session; `draw` applies it after).
+    static OUTPUT_TOGGLED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// The output devices over the page, as Windows Settings lists them: a radio
+/// dot (the accent on the current one), the name and the device under it.
+/// A row makes its device the default; a click beside the rows, or the
+/// pointer leaving the page, closes the list.
+fn draw_outputs(ui: &mut Ui, st: &mut AppState, area: Rect) {
+    let panel = Rect::new(area.x, area.y, area.w, outputs_h(st.outputs.len()).min(area.h));
+    if !ui.hovered(area) && ui.input.mouse.is_some() {
+        st.ui.outputs_open = false;
+        return;
+    }
+    ui.c.fill_rrect(panel, 14.0, palette::ISLAND);
+    ui.c.stroke_rrect(panel, 14.0, palette::BORDER, 1.0);
+    let mut close = ui.button(wid("media_outputs_bg"), area).clicked;
+    let mut pick = None;
+    let current = st.output_default.clone();
+    for (i, o) in st.outputs.iter().enumerate() {
+        let r = Rect::new(panel.x + 6.0, panel.y + OUT_PAD + i as f32 * OUT_ROW_H, panel.w - 12.0, OUT_ROW_H);
+        let resp = ui.button(wid_n("media_output_row", i as u64), r);
+        if resp.hovered {
+            ui.c.fill_rrect(r, 10.0, if resp.pressed { palette::SURFACE_PRESSED } else { palette::SURFACE_HOVER });
+        }
+        let on = current.as_deref() == Some(o.id.as_str());
+        let c = Point::new(r.x + 16.0, r.center().y);
+        ui.c.stroke_circle(c, 7.0, if on { st.accent } else { palette::TEXT_DIM }, 1.5);
+        if on {
+            ui.c.fill_circle(c, 3.5, st.accent);
+        }
+        let x = r.x + 34.0;
+        let name = if o.name.is_empty() { &o.device } else { &o.name };
+        ui.c.text(name, Rect::new(x, r.y + 3.0, r.right() - x - 8.0, 18.0), &TextStyle::body().weight(Weight::Semibold));
+        if !o.device.is_empty() && !o.name.is_empty() {
+            ui.c.text(&o.device, Rect::new(x, r.y + 20.0, r.right() - x - 8.0, 16.0), &TextStyle::footnote().color(palette::TEXT_DIM));
+        }
+        if resp.clicked {
+            pick = Some((o.id.clone(), on));
+        }
+    }
+    if let Some((id, on)) = pick {
+        if !on {
+            st.cmd(Command::SetOutput(id));
+        }
+        close = true;
+    }
+    if close {
+        st.ui.outputs_open = false;
+    }
 }
 
 fn draw_session(ui: &mut Ui, st: &mut AppState, area: Rect, a: &mut Anim, fr: &Frame) {
@@ -389,9 +494,11 @@ fn draw_session(ui: &mut Ui, st: &mut AppState, area: Rect, a: &mut Anim, fr: &F
         (true, false) => Some("Paused".to_string()),
         (true, true) => None,
     };
+    // The sound output button at the source line's right end.
+    let out_w = output_button(ui, st, mid.right(), y0 + SOURCE_Y);
     if let Some(label) = source {
         let dot = if playing { accent } else { accent.mul_alpha(0.45) };
-        draw_source(ui, mid.x, y0 + SOURCE_Y, mid.w, &label, dot, scale);
+        draw_source(ui, mid.x, y0 + SOURCE_Y, (mid.w - out_w - 8.0).max(0.0), &label, dot, scale);
     }
 
     // Progress + times.

@@ -19,6 +19,7 @@ pub mod imaging;
 pub mod lyrics;
 pub mod media;
 pub mod phonedrop;
+pub mod policy_config;
 pub mod power;
 pub mod psu;
 pub mod recorder;
@@ -100,6 +101,13 @@ impl Services {
     pub fn stop_download(&self, id: u64) {
         if let Some(Some(d)) = self.downloader.get() {
             d.stop(id);
+        }
+    }
+
+    /// Play sound on this output device (the music page's list).
+    pub fn set_output(&self, id: String) {
+        if let Some(a) = &self._audio {
+            a.set_default(id);
         }
     }
 

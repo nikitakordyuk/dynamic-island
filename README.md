@@ -69,6 +69,13 @@ This isn't AirDrop. An iPhone only AirDrops over Apple's own Wi-Fi link (AWDL), 
 
 In the Microsoft Store copy, other apps' notifications show on the island: a WhatsApp or Telegram message, or your phone's through Phone Link, shows who it's from and the message for 8 seconds, and **Open** (or a click on it) opens the app. It's on from the start, with a **Notifications** tab: every app that has sent a notification since, each with a switch (WhatsApp, Telegram and Phone Link start on, the rest off), and **Who it's from** and **Message text** switches (off, they wait for **Show**, like a Money in notice). Nothing is read until you press **Allow** on the tab and say yes to Windows' question, and you can take it back in Windows Settings > Privacy & security > Notifications. Windows lets only an app installed as a package read notifications, so the download from GitHub has no Notifications. Nothing is sent anywhere or written down: Windows keeps its own list, as always. In Telegram Desktop, turn on Settings > Notifications and Sounds > Use Windows notifications. To switch it off, tap **Notifications** beside **Tabs** in Settings (or under **Tabs** in **Advanced settings**): there's no tab then, and nothing listens.
 
+### Sound output
+
+The music page shows where sound plays (a speaker and the device, at the right of the player's source line, or
+at the top right when nothing plays). Click it for every active output device, as in Windows Settings > System >
+Sound, and pick one: it becomes Windows' default output. The list follows Windows' own device notifications;
+nothing polls.
+
 ### Claude Code
 
 Switch on **Claude Code** in **+** and the island shows your Claude Code sessions: a spark and the number of

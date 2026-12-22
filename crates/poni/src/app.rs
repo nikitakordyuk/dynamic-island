@@ -2183,6 +2183,15 @@ impl App {
                     }
                 }
             }
+            AppEvent::Outputs { list, default } => {
+                self.st.outputs = list;
+                self.st.output_default = default;
+                self.request_frame();
+            }
+            AppEvent::OutputFailed => {
+                self.st.notify(Icon::Volume, palette::ORANGE, "Couldn't switch the sound output", "Windows didn't take the change", 5.0, None);
+                self.request_frame();
+            }
             AppEvent::Volume { level, muted } => {
                 let first = !self.st.volume.known;
                 self.st.volume = crate::state::VolumeState { level, muted, known: true };
@@ -3844,6 +3853,11 @@ impl App {
                 Command::Collapse => self.collapse(),
                 Command::Play(s) => services::sound::play(s),
                 Command::OpenUrl(u) => shell::open(&u),
+                Command::SetOutput(id) => {
+                    if let Some(s) = self.services.as_ref() {
+                        s.set_output(id);
+                    }
+                }
                 Command::FocusClaude(w) => {
                     if !shell::focus_window(w) {
                         shell::open_claude_app();

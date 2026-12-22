@@ -120,6 +120,8 @@ pub enum Command {
     Play(Sound),
     /// Open a URL in the default browser.
     OpenUrl(String),
+    /// Play sound on this output device (the music page's list).
+    SetOutput(String),
     /// The Claude tab's row: bring the session's window forward (a number,
     /// `claude_code::Session::window`), or open the Claude app without one.
     FocusClaude(u64),

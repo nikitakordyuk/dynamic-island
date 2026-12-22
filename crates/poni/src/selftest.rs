@@ -597,6 +597,21 @@ fn seed_notifications(st: &mut AppState, scene: Scene) {
 
 
 
+/// Output devices as on a desk PC (every scene, so the music page shows
+/// its button); the list open in its own scene.
+fn seed_outputs(st: &mut AppState, scene: Scene) {
+    use crate::services::audio::Output;
+    let out = |id: &str, name: &str, device: &str| Output { id: id.into(), name: name.into(), device: device.into() };
+    st.outputs = vec![
+        out("1", "Studio Display", "NVIDIA High Definition Audio"),
+        out("2", "Digital Output", "Realtek(R) Audio"),
+        out("3", "Headphones", "Wireless Headset"),
+        out("4", "Speakers", "Portable Speaker"),
+    ];
+    st.output_default = Some("4".into());
+    st.ui.outputs_open = scene == Scene::MediaOutputs;
+}
+
 /// Claude Code's scenes: the add-on on, with one session waiting, one
 /// working and one done; every other scene has it off and no sessions.
 fn seed_claude(st: &mut AppState, scene: Scene) {
@@ -790,6 +805,8 @@ enum Scene {
     DownloadActivity,
     /// The closed island while a Claude Code session waits for the person.
     ClaudeActivity,
+    /// The music page with its list of output devices open.
+    MediaOutputs,
     /// Notifications (the Store copy): a WhatsApp message on the closed island...
     MessageNotice,
     /// ...with "Message text" switched off: it waits for Show.
@@ -905,6 +922,7 @@ const SCENES: &[Scene] = &[
     Scene::ChargingHud,
     Scene::BluetoothHud,
     Scene::Page(PageKind::Media),
+    Scene::MediaOutputs,
     Scene::Page(PageKind::Focus),
     Scene::Page(PageKind::Shelf),
     Scene::ShelfDrop,
@@ -1075,6 +1093,7 @@ impl Scene {
             Scene::AddonsDownloader => "page-addons-downloader".into(),
             Scene::DownloadActivity => "download-activity".into(),
             Scene::ClaudeActivity => "claude-activity".into(),
+            Scene::MediaOutputs => "page-media-outputs".into(),
             Scene::MessageNotice => "message-notice".into(),
             Scene::MessageHidden => "message-hidden-notice".into(),
             Scene::NotifyAsk => "page-notifications-ask".into(),
@@ -1091,6 +1110,7 @@ impl Scene {
     fn page(self) -> Option<PageKind> {
         match self {
             Scene::Page(p) => Some(p),
+            Scene::MediaOutputs => Some(PageKind::Media),
             Scene::ShelfDrop | Scene::ShelfEmpty | Scene::ShelfPhone | Scene::ShelfPhoneAsk | Scene::ShelfPhoneReceive => Some(PageKind::Shelf),
             Scene::TabClick => Some(PageKind::ALL[0]),
             Scene::GearClick
@@ -2581,6 +2601,7 @@ impl SelfTest {
         st.addons.insert(DOWNLOADER.id, if scene.addon_state() { addon } else if tab { AddonStatus::Ready } else { AddonStatus::Off });
         seed_downloads(st, scene);
         seed_claude(st, scene);
+        seed_outputs(st, scene);
         seed_notifications(st, scene);
         st.settings.set_addon(poni_core::addons::AI_USAGE.id, scene.ai_on());
         // The Script page: empty, or partway through the sample script.

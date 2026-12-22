@@ -243,6 +243,8 @@ impl PhoneDrop {
 /// Transient per-page UI state (scroll offsets, text being typed, …).
 #[derive(Clone, Debug, Default)]
 pub struct PageUiState {
+    /// The music page's list of output devices is open (`pages::media`).
+    pub outputs_open: bool,
     pub task_input: String,
     pub task_scroll: f32,
     pub shelf_scroll: f32,
@@ -432,6 +434,9 @@ pub struct AppState {
     pub pomodoro: Pomodoro,
     pub volume: VolumeState,
     pub power: PowerState,
+    /// Active output devices and the default's id (`services::audio`).
+    pub outputs: Vec<crate::services::audio::Output>,
+    pub output_default: Option<String>,
     pub hud: Option<Hud>,
     pub notice: Option<Notice>,
     /// The System page's readings and their last minute (empty while it's closed).
@@ -534,6 +539,8 @@ impl AppState {
             pomodoro,
             volume: VolumeState::default(),
             power: PowerState::default(),
+            outputs: Vec::new(),
+            output_default: None,
             hud: None,
             notice: None,
             system: poni_core::sysmon::Monitor::default(),
