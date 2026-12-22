@@ -114,7 +114,7 @@ user can leave a session running and get back to it when it needs them, without 
 - Clicking a session in the list does not switch to its terminal (see Out of scope).
 
 ## Out of scope
-- Choosing the exact terminal tab or chat, or answering permission prompts from the island.
+- Choosing the exact terminal tab or chat. Answering permission prompts: see `specs/claude-permissions`.
 - Showing the session's messages, tool calls, cost or token use.
 - Other agents (Codex, Cursor and so on).
 - Reading Claude Code's transcript files.

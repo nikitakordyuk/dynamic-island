@@ -1,0 +1,77 @@
+# Requirements: answer Claude's permission requests on the island
+
+Status: Draft, waiting for approval · Last updated: 2026-12-22
+
+## Goal
+When a Claude Code session asks for permission to use a tool, the user can read what it wants and allow or deny it on
+the island, without going back to the Claude app or the terminal.
+
+## Context
+- The island already knows its sessions through hooks (`specs/claude-code-sessions`): the installed hooks run
+  `dynamic-island.exe --claude-hook`, which sends one short message and exits. A wait is known only from
+  `Notification` (`permission_prompt`), which Claude Code sends after about six seconds.
+- Claude Code has a `PermissionRequest` hook: it runs when Claude Code is about to ask, gets `tool_name` and
+  `tool_input`, and may print a decision (`allow`, or `deny` with a message). Printing nothing decides nothing.
+- By Claude Code's docs, a hook's "allow" can't approve what the user's deny rules refuse.
+- This feature lets a click on the island run a command on the user's PC, so a wrong or forged click matters more than
+  anywhere else in the app.
+
+## User stories
+- As the user, I want to see exactly what Claude asks to do, so I decide on facts, not on a tool's name.
+- As the user, I want to allow or deny it with one click over whatever I'm doing, so the session isn't left waiting.
+- As the user, I want Claude's own prompt to keep working, so the island is a shortcut and never the only way.
+
+## Acceptance criteria
+- **R1.** WHEN the user switches on "Answer permission requests" (its own switch, off by default, shown while the Claude
+  Code add-on is on) THE SYSTEM SHALL add a `PermissionRequest` hook to Claude Code's settings file, and WHEN it is
+  switched off SHALL remove only that hook.
+- **R2.** WHEN a session asks for permission THE SYSTEM SHALL show a card on the island with the project, the tool and
+  what it would do: the whole command for Bash and PowerShell, the file's full path for edits and writes, the address
+  for web requests, the tool's name and input for anything else.
+- **R3.** IF the text doesn't fit the card THEN THE SYSTEM SHALL say that it is cut and let the user scroll all of it
+  before allowing. Line breaks, control and direction-changing characters SHALL be shown as visible marks, so a command
+  can't look like another one.
+- **R4.** WHEN the user clicks "Allow" THE SYSTEM SHALL allow that one request only; WHEN the user clicks "Deny" THE
+  SYSTEM SHALL deny it, and Claude is told that the user denied it.
+- **R5.** THE SYSTEM SHALL NOT allow anything without a click on "Allow" made on that card: not on a timeout, on an
+  error, when the island closes, by a key press, or by a click that began before the card had been on screen for
+  half a second.
+- **R6.** WHEN the request isn't answered on the island (ignored, dismissed, timed out, the island not running) THE
+  SYSTEM SHALL decide nothing, so Claude's own prompt handles it as it does today.
+- **R7.** WHEN the request is answered in Claude, or its session goes on or ends, THE SYSTEM SHALL take the card away, and
+  a click on an outdated card SHALL do nothing.
+- **R8.** WHILE several requests wait THE SYSTEM SHALL show them one at a time, oldest first, with how many more wait;
+  answering one never answers another, and the next one waits out R5's half second again.
+- **R9.** WHILE a request waits THE SYSTEM SHALL keep the orange pill and the session's row in the Claude tab as they are
+  today, and opening that row SHALL offer the same card again.
+- **R10.** WHEN a request comes while a full-screen app is in front THE SYSTEM SHALL show the card for a few seconds as
+  other Claude notices, and leave the request unanswered when it hides.
+- **R11.** Questions with choices (`AskUserQuestion`) and plan approval (`ExitPlanMode`) SHALL NOT get Allow and Deny on
+  the island: they show as "waiting", and a click opens Claude, as today.
+- **R12.** THE SYSTEM SHALL take a decision's request only from its own hook process and give the answer only to the
+  process that asked, so another program's window message can neither show a card nor answer one. What can't be ruled
+  out (a program already running as the user) is written down in the design.
+
+## Non-functional requirements
+- Nothing runs at rest: the hook process lives only while its request waits, and the island polls nothing.
+- No network, no open port.
+- The log says that a request was allowed or denied and for which tool, never the command, path or input.
+- An island that hangs or crashes never holds a session for longer than the hook's own time limit.
+
+## Assumptions
+- Only "allow once" and "deny". "Always allow" stays in Claude's own prompt, where the rule can be read in full.
+- Allow needs one click, not a second confirmation, also for commands that look dangerous; R2, R3 and R5 are the guard.
+- **To be checked first, on a real session, before the design is written:** whether Claude's own prompt is on screen
+  while the hook still waits, in the desktop app and in the terminal. The docs don't say it. If the prompt waits for
+  the hook, holding the hook would hide it, and R6 then needs a short limit (about 20 seconds) after which the hook
+  gives up and the prompt appears.
+- Card text is in English, as the rest of the app.
+
+## Out of scope
+- "Always allow", editing a command before allowing it, typing a reason for a denial.
+- Answering Claude's questions or approving plans from the island.
+- Keyboard shortcuts for Allow and Deny.
+- Other agents (Codex, Cursor and so on).
+
+## Open questions
+None.

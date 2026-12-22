@@ -112,7 +112,7 @@ This is the base for the user's own features (separate specs, see Out of scope).
 
 ## Out of scope
 - Claude Code session status on the island — next spec (`claude-code-sessions`).
-- Lilac ForestLilac colours (`#D6CCFC` / `#14111D`) for the Glass theme — its own spec (`lilac-theme`).
+- Lilac ForestLilac colours (`#D6CCFC` / `#14111D`) for the Glass theme. Done later without a spec: Glass takes any colour (`Settings::glass_color`).
 - An installer, MSIX package, auto-update of our own, code signing.
 - Deciding finally on Tasks/Focus and Media vs FluentFlyout: the user will try them first.
 - Detaching the fork from the upstream network on GitHub.
