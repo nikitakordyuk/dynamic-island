@@ -76,6 +76,11 @@ user can leave a session running and get back to it when it needs them, without 
   open the Claude app), as a click on its row does; the island stays closed (revision 4).
   - Verified: [ ] not clicked by hand
 
+- **R14.** WHEN a session starts waiting or finishes while a full-screen app is in front (a game, a video, F11) THE
+  SYSTEM SHALL show the island with the notice over it for 4 seconds, then hide the island again (revision 5).
+  Exclusive full-screen games, which no window can cover, are out of reach.
+  - Verified: [ ] built; not tried over a full-screen app
+
 ## Non-functional requirements
 - Nothing runs at rest: no polling, no file watching, no timer while no session is active. The island only reacts
   to hook messages; a timer for R10 or "how long ago" runs only while a session is known and stops after.

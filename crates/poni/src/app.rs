@@ -60,6 +60,10 @@ const TIMER_PEEK: usize = 10;
 /// Show over games: how long the readout shows over a game, the least time
 /// between two peeks for a frame-rate drop, and Alt+Shift+F's id.
 const PEEK_S: f64 = 5.0;
+/// A Claude Code notice over a full-screen app: the island shows for this
+/// long with the notice, then hides again (`claude_peek_until`).
+const TIMER_CLAUDE_PEEK: usize = 11;
+const CLAUDE_PEEK_S: f64 = 4.0;
 const DROP_PEEK_EVERY_S: f64 = 30.0;
 const HOTKEY_PEEK: i32 = 1;
 /// Alt+Shift+S pauses and resumes the Script page's reading from any app.
@@ -466,6 +470,8 @@ pub struct App {
     /// mono time (a peek), else the island hides so the game goes straight to
     /// the screen.
     game_peek_until: f64,
+    /// A Claude Code notice shows over a full-screen app until then.
+    claude_peek_until: f64,
     /// When a frame-rate drop last made it peek.
     game_drop_at: f64,
     /// Show over games, the readout that stays: Alt+Shift+F hid it until the
@@ -690,6 +696,7 @@ impl App {
             frames: None,
             game_pid: None,
             game_peek_until: 0.0,
+            claude_peek_until: 0.0,
             game_drop_at: f64::NEG_INFINITY,
             game_hidden: false,
             peek_hotkey: false,
@@ -1755,6 +1762,22 @@ impl App {
                     self.apply_fullscreen(now);
                 }
             }
+            TIMER_CLAUDE_PEEK => {
+                unsafe {
+                    let _ = KillTimer(self.hwnd, TIMER_CLAUDE_PEEK);
+                }
+                let now = clock::mono();
+                if self.expanded || self.hovering {
+                    // Not from under the pointer: it hides once the island closes.
+                    self.claude_peek_until = now + 1.0;
+                    unsafe {
+                        SetTimer(self.hwnd, TIMER_CLAUDE_PEEK, 1000, None);
+                    }
+                } else {
+                    self.claude_peek_until = 0.0;
+                    self.apply_fullscreen(now);
+                }
+            }
             TIMER_COLLAPSE => {
                 unsafe {
                     let _ = KillTimer(self.hwnd, TIMER_COLLAPSE);
@@ -2535,6 +2558,10 @@ impl App {
     /// (peeks only), or once Alt+Shift+F hid it. Then nothing covers the game,
     /// and Windows sends its frames straight to the screen.
     fn fullscreen_hides(&self, now: f64) -> bool {
+        // A Claude Code notice shows over it for a few seconds.
+        if now < self.claude_peek_until {
+            return false;
+        }
         self.fullscreen_on && (self.st.settings.hide_in_fullscreen || (self.st.game.active && self.readout_away(now)))
     }
 
@@ -2730,10 +2757,23 @@ impl App {
         if change != Change::None {
             pinfo!("claude: {project} {}", if change == Change::NowWaiting { "waits" } else { "finished" });
         }
+        // Over a full-screen app (a game, a video, F11) the notice shows
+        // too, but only for a few seconds, then the island hides again.
+        let over_fullscreen = self.fullscreen_on && change != Change::None;
         match change {
             Change::NowWaiting => self.st.notify(Icon::Ai, activities::CLAUDE_ORANGE, "Claude is waiting", project, 6.0, open),
             Change::NowDone => self.st.notify(Icon::Ai, palette::GREEN, "Claude finished", project, 4.0, Some(NoticeAction::FocusClaude(window))),
             Change::None => {}
+        }
+        if over_fullscreen {
+            if let Some(n) = self.st.notice.as_mut() {
+                n.until = n.until.min(self.st.now + CLAUDE_PEEK_S);
+            }
+            self.claude_peek_until = self.st.now + CLAUDE_PEEK_S;
+            unsafe {
+                SetTimer(self.hwnd, TIMER_CLAUDE_PEEK, (CLAUDE_PEEK_S * 1000.0) as u32, None);
+            }
+            self.apply_fullscreen(clock::mono());
         }
         self.request_frame();
     }

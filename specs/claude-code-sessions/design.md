@@ -73,6 +73,11 @@ shows notices on state changes. A built-in add-on "Claude Code" installs and rem
    it as `w`. `Session::window` keeps the latest. A click on a row in `pages/claude.rs` pushes
    `Command::FocusClaude(window)`; `shell::focus_window` restores and raises it, else `shell::open_claude_app`.
 
+10. **Over full-screen apps (R14), revision 5.** `App::claude_peek_until`: `fullscreen_hides` returns false until
+    then. A waiting or finished change while `fullscreen_on` cuts the notice to `CLAUDE_PEEK_S` (4 s), sets the
+    peek and `TIMER_CLAUDE_PEEK`, and calls `apply_fullscreen` (which raises the island). The timer ends the peek,
+    waiting a second more while the pointer is on the island, as the game readout's peek does.
+
 ## File plan
 - `crates/poni-core/src/claude_code.rs` (new): `HookInput`, message encode/parse, `Sessions`, `install_hooks`,
   `remove_hooks`, tests. `lib.rs`: `pub mod claude_code`.

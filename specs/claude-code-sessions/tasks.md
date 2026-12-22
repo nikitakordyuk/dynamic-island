@@ -25,6 +25,8 @@ Status: Done (revision 2) · Last updated: 2026-12-22 · Design: [design.md](des
 - [x] **11. Revision 4.** Finished notice brings the window forward (`NoticeAction::FocusClaude`); rows 60 DIPs so
   the third line isn't cut. (R9, R13)
 
+- [x] **12. Revision 5.** Claude notices over full-screen apps for 4 s. (R14)
+
 ## Implementation notes
 - Hook mode runs before the log, the mutex and OLE in `main_entry`; about 16 ms a run.
 - `WM_COPYDATA` messages are told apart by `dwData`: `claude_code::COPYDATA_ID` first, then the recorder's.
