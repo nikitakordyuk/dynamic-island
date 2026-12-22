@@ -17,7 +17,7 @@ use crate::ui::{wid_n, Ui};
 use poni_core::claude_code::{Session, State};
 use poni_core::geom::{palette, Point, Rect};
 
-const ROW_H: f32 = 54.0;
+const ROW_H: f32 = 60.0;
 const MIN_H: f32 = 120.0;
 const MAX_ROWS: usize = 4;
 const MORE_H: f32 = 18.0;
@@ -97,8 +97,8 @@ fn row(ui: &mut Ui, st: &AppState, s: &Session, r: Rect) {
         State::Working => palette::TEXT,
         State::Done | State::Idle => palette::TEXT_DIM,
     };
-    let line_h = 17.0;
-    let top = r.y + 2.0;
+    let line_h = 18.0;
+    let top = r.y + 3.0;
     ui.c.fill_circle(Point::new(r.x + 8.0, top + line_h / 2.0), DOT, dot);
     // First line: the project and its state; how long ago on the right.
     let ago_ts = TextStyle::footnote().tabular().right().color(palette::TEXT_DIM);
@@ -116,12 +116,12 @@ fn row(ui: &mut Ui, st: &AppState, s: &Session, r: Rect) {
     // Then the task and what it does now (nothing once done).
     let mut y = top + line_h;
     if !s.task.is_empty() {
-        ui.c.text(&s.task, Rect::new(x, y, r.right() - x, 16.0), &TextStyle::footnote().color(palette::TEXT));
-        y += 16.0;
+        ui.c.text(&s.task, Rect::new(x, y, r.right() - x, 18.0), &TextStyle::footnote().color(palette::TEXT));
+        y += 18.0;
     }
     if !s.action.is_empty() && matches!(state, State::Working | State::Waiting) {
         let col = if waiting { CLAUDE_ORANGE } else { palette::TEXT_DIM };
-        ui.c.text(&s.action, Rect::new(x, y, r.right() - x, 16.0), &TextStyle::footnote().color(col));
+        ui.c.text(&s.action, Rect::new(x, y, r.right() - x, 18.0), &TextStyle::footnote().color(col));
     }
 }
 

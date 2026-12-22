@@ -1044,6 +1044,12 @@ impl App {
                     shell::open_app(&id);
                     opened = true;
                 }
+                Some(NoticeAction::FocusClaude(w)) => {
+                    if !shell::focus_window(w) {
+                        shell::open_claude_app();
+                    }
+                    opened = true;
+                }
                 None => {}
             }
         }
@@ -2716,14 +2722,17 @@ impl App {
         self.st.now = self.st.now.max(clock::mono());
         let project = if e.project.is_empty() { "Claude Code".to_string() } else { e.project.clone() };
         let open = Some(NoticeAction::OpenPage(PageKind::Claude));
+        let session = e.session.clone();
         let change = self.st.claude.apply(e, self.st.now);
+        // A finished session's notice brings its window forward when clicked.
+        let window = self.st.claude.list().iter().find(|s| s.id == session).map_or(0, |s| s.window);
         // Only the rare changes are logged (hooks run on every tool call).
         if change != Change::None {
             pinfo!("claude: {project} {}", if change == Change::NowWaiting { "waits" } else { "finished" });
         }
         match change {
             Change::NowWaiting => self.st.notify(Icon::Ai, activities::CLAUDE_ORANGE, "Claude is waiting", project, 6.0, open),
-            Change::NowDone => self.st.notify(Icon::Ai, palette::GREEN, "Claude finished", project, 4.0, open),
+            Change::NowDone => self.st.notify(Icon::Ai, palette::GREEN, "Claude finished", project, 4.0, Some(NoticeAction::FocusClaude(window))),
             Change::None => {}
         }
         self.request_frame();

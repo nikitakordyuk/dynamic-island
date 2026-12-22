@@ -119,6 +119,9 @@ pub enum NoticeAction {
     /// Open the app another app's notification came from (its
     /// AppUserModelID; Notifications). The island stays closed.
     OpenApp(String),
+    /// Bring a Claude Code session's window forward (its number; 0: open
+    /// the Claude app). The island stays closed.
+    FocusClaude(u64),
 }
 
 /// A one-click action shown as a small pill inside a notice (doesn't expand).

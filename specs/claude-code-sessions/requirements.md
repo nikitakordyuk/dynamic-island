@@ -72,6 +72,10 @@ user can leave a session running and get back to it when it needs them, without 
   - Verified: [ ] process chain checked by hand (Claude Code → Claude helper → Claude app with a window); not clicked
     by hand yet
 
+- **R13.** WHEN the user clicks a "Claude finished" notice THE SYSTEM SHALL bring that session's window forward (or
+  open the Claude app), as a click on its row does; the island stays closed (revision 4).
+  - Verified: [ ] not clicked by hand
+
 ## Non-functional requirements
 - Nothing runs at rest: no polling, no file watching, no timer while no session is active. The island only reacts
   to hook messages; a timer for R10 or "how long ago" runs only while a session is known and stops after.
