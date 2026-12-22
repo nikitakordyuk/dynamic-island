@@ -1,6 +1,6 @@
 # Requirements: Automatic sound output
 
-Status: Done (the rule on real devices left to check by hand) · R10 added at the person's request · Last updated: 2026-12-22
+Status: Done (checked by hand on the person's PC, 2026-12-22) · R10 added at the person's request · Last updated: 2026-12-22
 
 ## Goal
 Keep Windows from playing sound on a device the person didn't choose, above all a Bluetooth speaker that is
@@ -31,15 +31,15 @@ plays only when picked by hand.
   - Verified: [x] self-test picture `page-media-outputs` (numbers 1–3, empty rings, a dimmed "Not connected" row, the footnote); clicks on the marks not tried by hand
 - **R2.** WHEN the island starts (the audio worker's first device report) AND the order is not empty THE SYSTEM
   SHALL make the first connected device of the order Windows' default output, unless it already is.
-  - Verified: [x] `start_picks_the_first_connected_one`; not tried on the real PC
+  - Verified: [x] `start_picks_the_first_connected_one`; checked by the person on their PC
 - **R3.** WHEN the default output disconnects THE SYSTEM SHALL make the first connected device of the order the
   default, whichever device Windows chose in its place.
-  - Verified: [x] `unplugged_headphones_go_to_realtek_whatever_windows_chose`, `a_split_burst_ends_on_the_same_device`; not tried by unplugging
+  - Verified: [x] `unplugged_headphones_go_to_realtek_whatever_windows_chose`, `a_split_burst_ends_on_the_same_device`; checked by the person (headphones unplugged)
 - **R4.** WHEN Windows makes a device outside the order the default by itself as a device connects (the default
   changes within 3 seconds of a device appearing, and the island didn't ask for it) THE SYSTEM SHALL switch back
   to the previous default if it is still connected, else to the first connected device of the order, as soon as
   Windows reports the change (the 3 seconds only tell Windows' own switch from the person's; they are not a wait).
-  - Verified: [x] `the_speaker_grabbing_the_sound_as_it_connects_is_undone` (one report or two); not tried with the JBL
+  - Verified: [x] `the_speaker_grabbing_the_sound_as_it_connects_is_undone` (one report or two); checked by the person with the JBL
 - **R5.** WHEN a device of the order connects (the headphones come back) THE SYSTEM SHALL not switch to it by
   itself; if Windows switches to it on its own, that is kept.
   - Verified: [x] `returning_headphones_dont_take_the_sound`
