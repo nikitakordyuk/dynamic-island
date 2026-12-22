@@ -609,6 +609,15 @@ fn seed_outputs(st: &mut AppState, scene: Scene) {
         out("4", "Speakers", "Portable Speaker"),
     ];
     st.output_default = Some("4".into());
+    // The automatic order: the headphones, the digital output, and a monitor
+    // that isn't connected (a dimmed row).
+    use poni_core::settings::AutoOutput;
+    let auto = |id: &str, name: &str, device: &str| AutoOutput { id: id.into(), name: name.into(), device: device.into() };
+    st.settings.auto_outputs = vec![
+        auto("3", "Headphones", "Wireless Headset"),
+        auto("2", "Digital Output", "Realtek(R) Audio"),
+        auto("9", "Monitor", "Display Audio"),
+    ];
     st.ui.outputs_open = scene == Scene::MediaOutputs;
 }
 

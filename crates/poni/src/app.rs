@@ -421,6 +421,8 @@ pub struct App {
     home_cx: f32,
     /// Canvas pixels drawn last frame (the next frame clears them).
     prev_canvas_px: Option<RECT>,
+    /// The automatic sound output rule (`services::auto_output`).
+    auto_output: services::auto_output::AutoWatch,
     /// GPU renderer: the hit mask last pushed to the window, and when.
     mask: Option<(HitMask, f64)>,
     /// Smoothness of the morph in progress (logged when it settles).
@@ -673,6 +675,7 @@ impl App {
             cx: 0.0,
             home_cx: 0.0,
             prev_canvas_px: None,
+            auto_output: Default::default(),
             mask: None,
             motion: None,
             motion_name: "morph",
@@ -2213,8 +2216,18 @@ impl App {
                 }
             }
             AppEvent::Outputs { list, default } => {
+                let now = std::time::Instant::now();
+                let switch = self.auto_output.update(&list, default.as_deref(), &self.st.settings.auto_outputs, now);
                 self.st.outputs = list;
                 self.st.output_default = default;
+                // The self-test's fake order must never move the PC's sound.
+                if let Some(id) = switch.filter(|_| !self.in_selftest) {
+                    pinfo!("audio: automatic output switch");
+                    self.auto_output.expect(&id, false, now);
+                    if let Some(s) = self.services.as_ref() {
+                        s.set_output(id);
+                    }
+                }
                 self.request_frame();
             }
             AppEvent::OutputFailed => {
@@ -3903,6 +3916,7 @@ impl App {
                 Command::Play(s) => services::sound::play(s),
                 Command::OpenUrl(u) => shell::open(&u),
                 Command::SetOutput(id) => {
+                    self.auto_output.expect(&id, true, std::time::Instant::now());
                     if let Some(s) = self.services.as_ref() {
                         s.set_output(id);
                     }

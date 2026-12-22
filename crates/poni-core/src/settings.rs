@@ -132,6 +132,21 @@ pub struct Settings {
     /// Notifications' choices: which apps the island shows, and
     /// whether who it's from and the message show at once.
     pub notifications: crate::notifications::NotificationSettings,
+    /// The automatic sound output order (`specs/auto-output`): at start, and
+    /// when the output in use goes away, sound goes to the first connected
+    /// one. Empty: the rule is off.
+    pub auto_outputs: Vec<AutoOutput>,
+}
+
+/// One output device in the automatic order: its endpoint id, and its name
+/// ("Headphones") and device ("PRO X3 LIGHTSPEED") to find it again when
+/// the id changes (a USB dongle in another port).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AutoOutput {
+    pub id: String,
+    pub name: String,
+    pub device: String,
 }
 
 /// What the AI tab shows and whether it gives heads-up notices.
@@ -212,6 +227,7 @@ impl Default for Settings {
             usage: UsageSettings::default(),
             record: RecordSettings::default(),
             notifications: crate::notifications::NotificationSettings::default(),
+            auto_outputs: Vec::new(),
         }
     }
 }
@@ -331,6 +347,16 @@ mod tests {
         let s: Settings = serde_json::from_str(r#"{"idle_style":"eyes","water":{"goal_ml":1500}}"#).unwrap();
         assert_eq!(s.idle_style, IdleStyle::Eyes);
         assert_eq!(s.pomodoro.focus_min, 25);
+    }
+
+    #[test]
+    fn auto_outputs_round_trip_and_default_to_none() {
+        let old: Settings = serde_json::from_str(r#"{"settings_version":5}"#).unwrap();
+        assert!(old.auto_outputs.is_empty());
+        let mut s = Settings::default();
+        s.auto_outputs.push(AutoOutput { id: "{0.0.0}.{a}".into(), name: "Headphones".into(), device: "PRO X3 LIGHTSPEED".into() });
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back.auto_outputs, s.auto_outputs);
     }
 
     #[test]
