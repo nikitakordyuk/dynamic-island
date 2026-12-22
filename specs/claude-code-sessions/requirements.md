@@ -80,7 +80,7 @@ user can leave a session running and get back to it when it needs them, without 
   SYSTEM SHALL show the island with the notice over it for 4 seconds, then hide the island again (revision 5).
   Exclusive full-screen games, which no window can cover, are out of reach. The island keeps raising itself for all
   4 seconds (a borderless app may take the top back), and the log names the window above it (revision 7).
-  - Verified: [ ] built; not tried over a full-screen app
+  - Verified: [x] seen by the person over Kingdom Rush 5 (borderless), also after the island restarted under the game
 
 - **R15.** WHILE a Claude notice (waiting or finished) shows THE SYSTEM SHALL NOT open the island when the pointer
   rests on it, so the notice can be clicked (R12, R13); when the notice ends, hover opens the island again on the
