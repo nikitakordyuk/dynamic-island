@@ -1,7 +1,7 @@
 //! Notification-area icon and its menu (also shown on right-click of the island).
 
 use crate::events::WM_APP_TRAY;
-use poni_core::settings::{IdleStyle, Settings, Theme};
+use poni_core::settings::{ClockFace, IdleStyle, Settings, Theme};
 use windows::core::{Result, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -52,6 +52,8 @@ impl Tray {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuCmd {
     ToggleIdleStyle(IdleStyle),
+    /// The Clock idle look's face.
+    SetClockFace(ClockFace),
     SetTheme(Theme),
     ToggleSystemHistory,
     ToggleLyrics,
@@ -121,6 +123,7 @@ pub fn menu_items(s: &Settings, pinned: bool, recorder: bool) -> Vec<MenuItem> {
         // The status bar is listed only in Pill, as on the Settings page: the
         // other themes would draw the clock for it (Diorama its picture).
         MenuItem::Sub { label: "Idle look".into(), items: crate::pill::status::looks(s.theme).iter().map(|l| style(*l)).collect() },
+        MenuItem::Sub { label: "Clock style".into(), items: ClockFace::ALL.iter().map(|f| item(f.name(), MenuCmd::SetClockFace(*f), s.clock_face == *f)).collect() },
         MenuItem::Separator,
         item("Synced lyrics", MenuCmd::ToggleLyrics, s.lyrics),
         item("Lyrics pronunciation (romaji, pinyin, Korean)", MenuCmd::TogglePronunciation, s.lyrics_pronunciation),

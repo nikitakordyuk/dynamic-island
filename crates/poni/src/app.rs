@@ -2077,6 +2077,7 @@ impl App {
         let s = &mut self.st.settings;
         match cmd {
             ToggleIdleStyle(style) => s.idle_style = style,
+            SetClockFace(face) => s.clock_face = face,
             SetTheme(theme) => s.theme = theme,
             ToggleSystemHistory => s.system_history = !s.system_history,
             ToggleLyrics => s.lyrics = !s.lyrics,

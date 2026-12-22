@@ -230,12 +230,12 @@ fn new_song_peek(st: &AppState) -> bool {
 /// What sits beside the idle clock: a bolt while charging, the percentage
 /// when the battery runs low. Nothing otherwise (no ring: it read as a spinner).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ClockBadge {
+pub(crate) enum ClockBadge {
     Charging,
     Low(u8),
 }
 
-fn clock_badge(st: &AppState) -> Option<ClockBadge> {
+pub(crate) fn clock_badge(st: &AppState) -> Option<ClockBadge> {
     let p = &st.power;
     if !p.has_battery {
         None
@@ -250,6 +250,9 @@ fn clock_badge(st: &AppState) -> Option<ClockBadge> {
 
 pub fn geom(m: &Mode, st: &AppState) -> Geom {
     if let Some(g) = crate::pill::geom(m, st) {
+        return g;
+    }
+    if let Some(g) = Some(m).filter(|m| **m == Mode::Idle).and_then(|_| crate::clock_face::geom(st)) {
         return g;
     }
     match m {
@@ -392,6 +395,9 @@ fn snap(ui: &Ui, v: f32) -> f32 {
 }
 
 fn draw_idle(ui: &mut Ui, st: &mut AppState, body: Rect) {
+    if crate::clock_face::draw(ui, st, body) {
+        return;
+    }
     let cy = body.center().y;
     match st.settings.idle_style {
         IdleStyle::Clock | IdleStyle::Status => {

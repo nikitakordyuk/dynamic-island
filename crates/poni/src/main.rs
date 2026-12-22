@@ -19,6 +19,7 @@ mod activities;
 mod app;
 mod autostart;
 mod clock;
+mod clock_face;
 mod commands;
 mod dragdrop;
 mod events;

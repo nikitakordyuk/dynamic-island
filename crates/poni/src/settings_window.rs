@@ -29,7 +29,7 @@ use crate::state::AppState;
 use crate::ui::{wid, wid_n, CursorKind, Hit, Input, MouseButton, PillStyle, Ui, PILL_SMALL};
 use crate::version::VERSION;
 use poni_core::geom::{palette, Color, Point, Rect};
-use poni_core::settings::{IdleStyle, MonitorChoice, Theme};
+use poni_core::settings::{ClockFace, IdleStyle, MonitorChoice, Theme};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -257,6 +257,7 @@ pub enum Key {
     Clock24,
     SystemHistory,
     IdleLook,
+    ClockFace,
     HoverDelay,
     CloseDelay,
     Width,
@@ -422,13 +423,14 @@ pub fn blocks(section: Section, st: &AppState) -> Vec<Block> {
             let looks = status::looks(s.theme);
             let look_names = looks.iter().map(|l| idle_name(*l)).collect();
             let shown = status::shown(s.theme, s.idle_style);
-            vec![
-                Block::Themes,
-                Block::Group(
-                    Some("Island at rest"),
-                    vec![item(Key::IdleLook, "Idle look", Some("What the closed island shows"), Ctl::Choice(look_names, looks.iter().position(|l| *l == shown)))],
-                ),
-            ]
+            // No second lines: with both rows the page still fits without scrolling.
+            let mut rest = vec![item(Key::IdleLook, "Idle look", None, Ctl::Choice(look_names, looks.iter().position(|l| *l == shown)))];
+            // Diorama's picture is its own clock.
+            if shown == IdleStyle::Clock && s.theme != Theme::Diorama {
+                let faces = ClockFace::ALL.iter().map(|f| f.name()).collect();
+                rest.push(item(Key::ClockFace, "Clock style", None, Ctl::Choice(faces, ClockFace::ALL.iter().position(|f| *f == s.clock_face))));
+            }
+            vec![Block::Themes, Block::Group(Some("Island at rest"), rest)]
         }
         Section::Island => {
             // The Mac's island goes where the notch is; the game readout is Windows'.
@@ -590,6 +592,10 @@ pub fn apply(st: &mut AppState, key: Key, act: Act) {
                 _ => return,
             }
         }
+        Key::ClockFace => match act {
+            Act::Pick(i) if i < ClockFace::ALL.len() => s.clock_face = ClockFace::ALL[i],
+            _ => return,
+        },
         Key::HoverDelay => match act {
             Act::Pick(i) if i < HOVER.len() => s.hover_delay_ms = HOVER[i].0,
             _ => return,

@@ -40,6 +40,9 @@
 //! their own times), whenever CI runs it; PONI_SELFTEST_DIORAMA=night holds
 //! them at 21:30 instead: every scene in the night look.
 //!
+//! PONI_SELFTEST_ONLY=idle-clock runs only the scenes with that in their name
+//! (and the Settings window's pictures): seconds, for looking at one thing.
+//!
 //! PONI_SELFTEST_ADDONS=download also downloads the add-ons'
 //! files from their release while the scenes run and checks each one
 //! (`addon-download`; Windows CI only, it needs github.com).
@@ -66,7 +69,7 @@ use poni_core::lrc::{parse_lrc, Lyrics};
 use poni_core::phonedrop::QrMatrix;
 use poni_core::pomodoro::{Phase as PomoPhase, RunState};
 use poni_core::power::{PowerReading, PsuReading, Rail};
-use poni_core::settings::{IdleStyle, Theme};
+use poni_core::settings::{ClockFace, IdleStyle, Theme};
 use poni_core::shelf::ShelfItem;
 use poni_core::frames::FrameRate;
 use poni_core::sysmon::{
@@ -771,6 +774,8 @@ enum Scene {
     /// The idle pill in the status bar look (the Pill theme's; the other
     /// themes show the clock).
     IdleStatus,
+    /// The resting clock in one of its styles (Diorama keeps its picture).
+    IdleFace(ClockFace),
     /// Music playing while a synced lyric line is sung (the Pill theme shows
     /// the line on the closed island).
     MediaLyric,
@@ -1043,6 +1048,13 @@ const SCENES: &[Scene] = &[
     // Meeting notes' live words, all made up (`seed_notes`, nothing records
     // and no line is opened): the words while Oyen listens, the same while
     // the line reconnects, and the page before a meeting with the switch on.
+    // The resting clock's other styles.
+    Scene::IdleFace(ClockFace::Date),
+    Scene::IdleFace(ClockFace::Duo),
+    Scene::IdleFace(ClockFace::Ring),
+    Scene::IdleFace(ClockFace::Dial),
+    Scene::IdleFace(ClockFace::Day),
+    Scene::IdleFace(ClockFace::Slim),
 ];
 
 impl Scene {
@@ -1083,6 +1095,7 @@ impl Scene {
             Scene::SystemGames => "page-system-games".into(),
             Scene::SystemGamesAllow => "page-system-games-allow".into(),
             Scene::IdleStatus => "idle-status".into(),
+            Scene::IdleFace(f) => format!("idle-clock-{}", f.name().to_lowercase()),
             Scene::MediaLyric => "media-lyric".into(),
             Scene::LowBatteryHud => "low-battery-hud".into(),
             Scene::ScriptReading => "page-script-reading".into(),
@@ -1683,6 +1696,9 @@ pub struct SelfTest {
     writes: Vec<(String, JoinHandle<Vec<String>>)>,
     scale: f32,
     expanded_width: f32,
+    /// PONI_SELFTEST_ONLY=idle-clock: only the scenes whose name has this in
+    /// it (then the Settings window), for a look at one thing in seconds.
+    only: Option<String>,
     /// PONI_SELFTEST_DPI: render at this DPI instead of the monitor's.
     dpi: Option<u32>,
     /// PONI_SELFTEST_ANIM=1: after the scenes, record transitions frame by frame.
@@ -1752,6 +1768,11 @@ const SCROLL_FROM_S: f64 = 65.0;
 const SCROLL_PREROLL_S: f64 = 1.0;
 const SCROLL_FILM_S: f64 = 1.3;
 
+/// Whether a run limited to `only` (PONI_SELFTEST_ONLY) takes `scene`.
+fn wanted(only: &Option<String>, scene: Scene) -> bool {
+    only.as_ref().is_none_or(|o| scene.name().contains(o.as_str()))
+}
+
 impl SelfTest {
     pub fn new(dir: String) -> Self {
         let track_key = MediaSession::make_track_key(TITLE, ARTIST, ALBUM);
@@ -1768,10 +1789,12 @@ impl SelfTest {
         let night_run = diorama_run == "night";
         let (hour, minute) = if night_run { (21, 30) } else { (10, 8) };
         let diorama_clock = (theme == Theme::Diorama).then(|| (LocalDateTime { hour, minute, second: 0, ..clock::local_now() }, night_run));
+        let only = std::env::var("PONI_SELFTEST_ONLY").ok().map(|v| v.trim().to_ascii_lowercase()).filter(|v| !v.is_empty());
+        let first = SCENES.iter().position(|s| wanted(&only, *s)).unwrap_or(0);
         Self {
             dir: PathBuf::from(dir),
             t0: Instant::now(),
-            phase: if rests_only { Phase::Rests { k: 0, since: 0.0, steps: 0, stable: 0 } } else { Phase::Settle { i: 0, since: 0.0, steps: 0, stable: 0 } },
+            phase: if rests_only { Phase::Rests { k: 0, since: 0.0, steps: 0, stable: 0 } } else { Phase::Settle { i: first, since: 0.0, steps: 0, stable: 0 } },
             art: None,
             art_color: None,
             lyrics: LyricsState { track_key: track_key.clone(), ..Default::default() },
@@ -1782,6 +1805,7 @@ impl SelfTest {
             writes: Vec::new(),
             scale: 1.0,
             expanded_width: 0.0,
+            only: only.clone(),
             dpi: std::env::var("PONI_SELFTEST_DPI").ok().and_then(|v| v.trim().parse().ok()),
             anim: std::env::var("PONI_SELFTEST_ANIM").is_ok_and(|v| v.trim() == "1"),
             media_loop: std::env::var("PONI_SELFTEST_LOOP").is_ok_and(|v| v.trim() == "1"),
@@ -2280,6 +2304,7 @@ impl SelfTest {
     }
 
     fn next_phase(&self, i: usize, now: f64) -> Phase {
+        let i = (i..SCENES.len()).find(|i| wanted(&self.only, SCENES[*i])).unwrap_or(SCENES.len());
         match SCENES.get(i) {
             Some(Scene::TabClick | Scene::GearClick) => Phase::Click { i },
             Some(Scene::IslandDrag) => Phase::Drag { i, since: now },
@@ -2307,7 +2332,7 @@ impl SelfTest {
         if self.rests_only {
             RESTS.len()
         } else {
-            SCENES.len() + if self.theme == Theme::Diorama { RESTS.len() } else { 0 }
+            SCENES.iter().filter(|s| wanted(&self.only, **s)).count() + if self.theme == Theme::Diorama { RESTS.len() } else { 0 }
         }
     }
 
@@ -2478,6 +2503,7 @@ impl SelfTest {
             Scene::IdleStatus => IdleStyle::Status,
             _ => IdleStyle::Clock,
         };
+        st.settings.clock_face = if let Scene::IdleFace(f) = scene { f } else { ClockFace::Plain };
         if st.settings.theme != self.theme {
             st.settings.theme = self.theme;
             st.accent = match self.theme {

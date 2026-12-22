@@ -54,6 +54,9 @@ pub fn geom(st: &AppState) -> Option<Geom> {
             return Some(g);
         }
     }
+    if let Some(g) = crate::clock_face::geom(st) {
+        return Some(g);
+    }
     match st.settings.idle_style {
         // Where the status bar leaves the resting pill to us, it is the clock.
         IdleStyle::Clock | IdleStyle::Status => Some(Geom::new(clock_width(st), H, H / 2.0)),
@@ -69,6 +72,9 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, body: Rect) -> bool {
         return true;
     }
     if st.settings.idle_style == IdleStyle::Status && super::status::draw(ui, st, body) {
+        return true;
+    }
+    if crate::clock_face::draw(ui, st, body) {
         return true;
     }
     match st.settings.idle_style {
@@ -192,6 +198,7 @@ mod tests {
         let mut st = AppState::new(Settings::default(), Store::default());
         st.settings.theme = Theme::Pill;
         st.settings.use_24h = use_24h;
+        st.settings.clock_face = poni_core::settings::ClockFace::Plain;
         st.power = PowerState { has_battery: battery, percent: 99, charging: false, on_ac: !battery, saver: false };
         st
     }

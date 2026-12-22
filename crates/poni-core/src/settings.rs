@@ -20,6 +20,44 @@ pub enum IdleStyle {
     Status,
 }
 
+/// How the Clock idle look draws the time.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClockFace {
+    /// The time alone, small, as Oyenza Studio draws it.
+    Plain,
+    /// The weekday and day before the time.
+    #[default]
+    Date,
+    /// Large hours and minutes in two inks, no colon.
+    Duo,
+    /// A ring the hour fills, then the time.
+    Ring,
+    /// A small dial with hands, then the date.
+    Dial,
+    /// The time, then a bar per hour of the day.
+    Day,
+    /// A thinner, quieter island.
+    Slim,
+}
+
+impl ClockFace {
+    /// In the pickers' order.
+    pub const ALL: [ClockFace; 7] = [ClockFace::Date, ClockFace::Duo, ClockFace::Ring, ClockFace::Dial, ClockFace::Day, ClockFace::Slim, ClockFace::Plain];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            ClockFace::Plain => "Plain",
+            ClockFace::Date => "Date",
+            ClockFace::Duo => "Duo",
+            ClockFace::Ring => "Ring",
+            ClockFace::Dial => "Dial",
+            ClockFace::Day => "Day",
+            ClockFace::Slim => "Slim",
+        }
+    }
+}
+
 /// How the island looks. Pages and live activities work the same in every theme.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -66,6 +104,8 @@ pub struct Settings {
     pub settings_version: u32,
     pub theme: Theme,
     pub idle_style: IdleStyle,
+    /// The Clock idle look's face (every theme but Diorama).
+    pub clock_face: ClockFace,
     pub use_24h: bool,
     /// Delay before hover expands the island.
     pub hover_delay_ms: u32,
@@ -200,6 +240,7 @@ impl Default for Settings {
             settings_version: SETTINGS_VERSION,
             theme: Theme::Glass,
             idle_style: IdleStyle::Clock,
+            clock_face: ClockFace::default(),
             use_24h: true,
             hover_delay_ms: 220,
             collapse_delay_ms: 1000,
