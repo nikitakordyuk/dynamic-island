@@ -29,6 +29,16 @@ pub enum ClockFace {
     /// The weekday and day before the time.
     #[default]
     Date,
+    /// The date and the time, a thin line between them.
+    Split,
+    /// The date in two small lines, then a large time.
+    Stack,
+    /// The day on a small calendar leaf, the weekday, the time.
+    Leaf,
+    /// The date, then the time in a lighter pill of its own.
+    Chip,
+    /// The week's letters with today's lit, then the time.
+    Week,
     /// Large hours and minutes in two inks, no colon.
     Duo,
     /// A ring the hour fills, then the time.
@@ -42,13 +52,20 @@ pub enum ClockFace {
 }
 
 impl ClockFace {
-    /// In the pickers' order.
-    pub const ALL: [ClockFace; 7] = [ClockFace::Date, ClockFace::Duo, ClockFace::Ring, ClockFace::Dial, ClockFace::Day, ClockFace::Slim, ClockFace::Plain];
+    /// The faces with a date, in the pickers' order.
+    pub const DATED: [ClockFace; 7] = [ClockFace::Date, ClockFace::Split, ClockFace::Stack, ClockFace::Leaf, ClockFace::Chip, ClockFace::Week, ClockFace::Dial];
+    /// The faces with the time alone.
+    pub const TIMED: [ClockFace; 5] = [ClockFace::Duo, ClockFace::Ring, ClockFace::Day, ClockFace::Slim, ClockFace::Plain];
 
     pub fn name(self) -> &'static str {
         match self {
             ClockFace::Plain => "Plain",
             ClockFace::Date => "Date",
+            ClockFace::Split => "Split",
+            ClockFace::Stack => "Stack",
+            ClockFace::Leaf => "Leaf",
+            ClockFace::Chip => "Chip",
+            ClockFace::Week => "Week",
             ClockFace::Duo => "Duo",
             ClockFace::Ring => "Ring",
             ClockFace::Dial => "Dial",

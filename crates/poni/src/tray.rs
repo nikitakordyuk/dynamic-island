@@ -106,6 +106,15 @@ fn idle_label(s: IdleStyle) -> &'static str {
     }
 }
 
+/// The clock's faces: with a date, then the time alone.
+fn clock_faces(s: &Settings) -> Vec<MenuItem> {
+    let pick = |f: &ClockFace| item(f.name(), MenuCmd::SetClockFace(*f), s.clock_face == *f);
+    let mut items: Vec<MenuItem> = ClockFace::DATED.iter().map(pick).collect();
+    items.push(MenuItem::Separator);
+    items.extend(ClockFace::TIMED.iter().map(pick));
+    items
+}
+
 pub fn menu_items(s: &Settings, pinned: bool, recorder: bool) -> Vec<MenuItem> {
     // The look the theme draws is the one checked: outside Pill, Status shows the clock.
     let shown = crate::pill::status::shown(s.theme, s.idle_style);
@@ -123,7 +132,7 @@ pub fn menu_items(s: &Settings, pinned: bool, recorder: bool) -> Vec<MenuItem> {
         // The status bar is listed only in Pill, as on the Settings page: the
         // other themes would draw the clock for it (Diorama its picture).
         MenuItem::Sub { label: "Idle look".into(), items: crate::pill::status::looks(s.theme).iter().map(|l| style(*l)).collect() },
-        MenuItem::Sub { label: "Clock style".into(), items: ClockFace::ALL.iter().map(|f| item(f.name(), MenuCmd::SetClockFace(*f), s.clock_face == *f)).collect() },
+        MenuItem::Sub { label: "Clock style".into(), items: clock_faces(s) },
         MenuItem::Separator,
         item("Synced lyrics", MenuCmd::ToggleLyrics, s.lyrics),
         item("Lyrics pronunciation (romaji, pinyin, Korean)", MenuCmd::TogglePronunciation, s.lyrics_pronunciation),

@@ -12,7 +12,7 @@ use crate::icons::Icon;
 use crate::island::Geom;
 use crate::state::AppState;
 use crate::ui::Ui;
-use poni_core::datetime::{fmt_clock, fmt_date_short, LocalDateTime, WEEKDAY_SHORT};
+use poni_core::datetime::{fmt_clock, fmt_date_short, LocalDateTime, MONTH_SHORT, WEEKDAY_SHORT};
 use poni_core::geom::{palette, Color, Point, Rect};
 use poni_core::settings::{ClockFace, IdleStyle, Theme};
 use std::cell::Cell;
@@ -29,6 +29,16 @@ const HOURS: usize = 24;
 const BAR_W: f32 = 1.5;
 const BAR_STEP: f32 = 3.5;
 const BOLT: f32 = 12.0;
+/// The Split face's line, the Leaf face's leaf and the Chip face's pill.
+const RULE_H: f32 = 14.0;
+const LEAF: f32 = 22.0;
+const LEAF_BAND: f32 = 4.0;
+const CHIP_H: f32 = 22.0;
+const CHIP_PAD: f32 = 9.0;
+/// The Week face: one letter per day, from Monday.
+const WEEK: [&str; 7] = ["M", "T", "W", "T", "F", "S", "S"];
+const WEEK_STEP: f32 = 12.0;
+const FILL: Color = Color::white(0.14);
 const SOFT: Color = Color::white(0.62);
 const FAINT: Color = Color::white(0.24);
 
@@ -55,7 +65,9 @@ pub fn active(st: &AppState) -> Option<ClockFace> {
 /// Height, corner radius off the Pill theme, and the air at each end.
 fn shape(face: ClockFace) -> (f32, f32, f32) {
     match face {
-        ClockFace::Duo => (36.0, 16.0, 20.0),
+        ClockFace::Duo | ClockFace::Stack => (36.0, 16.0, 18.0),
+        // The chip's round end sits concentric with the island's.
+        ClockFace::Chip => (32.0, 14.0, 12.0),
         ClockFace::Slim => (22.0, 10.0, 14.0),
         _ => (32.0, 14.0, 16.0),
     }
@@ -72,7 +84,10 @@ pub fn geom(st: &AppState) -> Option<Geom> {
 fn estimate(face: ClockFace) -> f32 {
     match face {
         ClockFace::Plain | ClockFace::Ring => 96.0,
-        ClockFace::Date => 128.0,
+        ClockFace::Date | ClockFace::Stack => 128.0,
+        ClockFace::Split | ClockFace::Chip => 138.0,
+        ClockFace::Leaf => 140.0,
+        ClockFace::Week => 168.0,
         ClockFace::Duo => 92.0,
         ClockFace::Dial => 132.0,
         ClockFace::Day => 162.0,
@@ -103,28 +118,49 @@ enum Part {
     Dial(f32, f32, Color),
     Bars(usize, Color),
     Bolt,
+    Rule,
+    /// Two small lines, one over the other.
+    Lines(String, String),
+    Leaf(u8),
+    Chip(String, TextStyle),
+    /// Today, counted from Monday.
+    Week(usize),
+}
+
+fn small() -> TextStyle {
+    TextStyle::new(10.0).weight(Weight::Semibold).tabular()
 }
 
 fn layout(face: ClockFace, st: &AppState) -> Vec<Part> {
     let t = &st.local;
     let time = fmt_clock(t, st.settings.use_24h);
     let bold = TextStyle::headline().tabular().color(Color::white(1.0));
+    let week = WEEKDAY_SHORT[t.weekday() as usize];
+    let day = format!("{week} {}", t.day);
+    let date = TextStyle::body().weight(Weight::Medium).tabular().color(SOFT);
     let mut v = match face {
         ClockFace::Plain => vec![Part::Text(time, bold)],
         ClockFace::Date => vec![
-            Part::Text(WEEKDAY_SHORT[t.weekday() as usize].into(), TextStyle::body().weight(Weight::Semibold).color(st.accent)),
-            Part::Gap(4.0),
-            Part::Text(t.day.to_string(), TextStyle::body().weight(Weight::Medium).tabular().color(SOFT)),
+            Part::Text(day, date),
             Part::Gap(10.0),
             Part::Text(time, bold),
         ],
+        ClockFace::Split => vec![Part::Text(day, date.color(Color::white(0.88))), Part::Gap(10.0), Part::Rule, Part::Gap(10.0), Part::Text(time, bold)],
+        ClockFace::Stack => {
+            let month = MONTH_SHORT[(t.month.clamp(1, 12) - 1) as usize];
+            let lines = Part::Lines(week.to_uppercase(), format!("{} {}", t.day, month.to_uppercase()));
+            vec![lines, Part::Gap(10.0), Part::Text(time, TextStyle::new(21.0).weight(Weight::Semibold).tabular().color(Color::white(1.0)))]
+        }
+        ClockFace::Leaf => vec![Part::Leaf(t.day), Part::Gap(7.0), Part::Text(week.into(), date), Part::Gap(10.0), Part::Text(time, bold)],
+        ClockFace::Chip => vec![Part::Gap(4.0), Part::Text(day, date), Part::Gap(9.0), Part::Chip(time, bold)],
+        ClockFace::Week => vec![Part::Week((t.weekday() as usize + 6) % 7), Part::Gap(10.0), Part::Text(time, bold)],
         ClockFace::Duo => {
             let (h, m, half) = parts(t, st.settings.use_24h);
             let big = TextStyle::new(21.0).tabular();
             let mut v = vec![
                 Part::Text(h, big.weight(Weight::Bold).color(Color::white(1.0))),
                 Part::Gap(5.0),
-                Part::Text(m, big.weight(Weight::Regular).color(st.accent)),
+                Part::Text(m, big.weight(Weight::Regular).color(SOFT)),
             ];
             if !half.is_empty() {
                 v.extend([Part::Gap(5.0), Part::Text(half.into(), TextStyle::caption().weight(Weight::Semibold).color(SOFT))]);
@@ -138,7 +174,7 @@ fn layout(face: ClockFace, st: &AppState) -> Vec<Part> {
             vec![Part::Dial(h, m, st.accent), Part::Gap(GAP + 1.0), Part::Text(fmt_date_short(t), date)]
         }
         ClockFace::Day => vec![Part::Text(time, bold), Part::Gap(GAP + 4.0), Part::Bars(t.hour as usize, st.accent)],
-        ClockFace::Slim => vec![Part::Text(time, TextStyle::footnote().weight(Weight::Medium).tabular().color(Color::white(0.78)))],
+        ClockFace::Slim => vec![Part::Text(time, TextStyle::footnote().weight(Weight::Medium).tabular().color(Color::white(0.90)))],
     };
     match clock_badge(st) {
         Some(ClockBadge::Charging) => v.extend([Part::Gap(5.0), Part::Bolt]),
@@ -159,6 +195,11 @@ fn width(ui: &mut Ui, p: &Part) -> f32 {
         Part::Dial(..) => 2.0 * DIAL_R,
         Part::Bars(..) => BAR_STEP * (HOURS as f32 - 1.0) + BAR_W,
         Part::Bolt => BOLT,
+        Part::Rule => 1.0,
+        Part::Lines(a, b) => ui.c.measure(a, &small(), 200.0).0.max(ui.c.measure(b, &small(), 200.0).0),
+        Part::Leaf(_) => LEAF,
+        Part::Chip(s, ts) => ui.c.measure(s, ts, 400.0).0 + 2.0 * CHIP_PAD,
+        Part::Week(_) => WEEK_STEP * WEEK.len() as f32,
     }
 }
 
@@ -201,6 +242,39 @@ pub fn draw(ui: &mut Ui, st: &AppState, body: Rect) -> bool {
                     };
                     let r = Rect::new(snap(x + i as f32 * BAR_STEP), snap(cy - h / 2.0), bw, snap(h));
                     ui.c.fill_rrect(r, bw / 2.0, c);
+                }
+            }
+            Part::Rule => ui.c.fill_rect(Rect::new(snap(x), snap(cy - RULE_H / 2.0), (1.0f32).max(1.0 / px), snap(RULE_H)), Color::white(0.28)),
+            Part::Lines(a, b) => {
+                ui.c.text(a, Rect::new(x, cy - 12.5, w + 2.0, 13.0), &small().color(Color::white(0.92)));
+                ui.c.text(b, Rect::new(x, cy - 0.5, w + 2.0, 13.0), &small().color(SOFT));
+            }
+            Part::Leaf(day) => {
+                // A calendar leaf: the number under a red band.
+                let r = Rect::new(snap(x), snap(cy - LEAF / 2.0), LEAF, LEAF);
+                ui.c.fill_rrect(r, 5.0, Color::white(0.18));
+                ui.c.clip(Rect::new(r.x, r.y, r.w, LEAF_BAND));
+                ui.c.fill_rrect(r, 5.0, palette::RED);
+                ui.c.unclip();
+                let n = TextStyle::footnote().weight(Weight::Bold).tabular().color(Color::white(1.0)).center();
+                ui.c.text(&day.to_string(), Rect::new(r.x, r.y + LEAF_BAND, r.w, LEAF - LEAF_BAND), &n);
+            }
+            Part::Chip(s, ts) => {
+                let r = Rect::new(x, cy - CHIP_H / 2.0, w, CHIP_H);
+                ui.c.fill_rrect(r, CHIP_H / 2.0, FILL);
+                ui.c.text(s, r, &ts.center());
+            }
+            Part::Week(today) => {
+                for (i, d) in WEEK.iter().enumerate() {
+                    let ink = match i.cmp(today) {
+                        std::cmp::Ordering::Equal => Color::white(1.0),
+                        _ => Color::white(0.40),
+                    };
+                    let r = Rect::new(x + i as f32 * WEEK_STEP, cy - 8.0, WEEK_STEP, 13.0);
+                    ui.c.text(d, r, &small().color(ink).center());
+                    if i == *today {
+                        ui.c.fill_circle(Point::new(r.center().x, cy + 8.0), 1.5, palette::RED);
+                    }
                 }
             }
             Part::Bolt => ui.c.icon(Icon::Bolt, Rect::new(x, cy - BOLT / 2.0, BOLT, BOLT), palette::GREEN),

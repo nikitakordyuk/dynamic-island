@@ -1055,6 +1055,11 @@ const SCENES: &[Scene] = &[
     Scene::IdleFace(ClockFace::Dial),
     Scene::IdleFace(ClockFace::Day),
     Scene::IdleFace(ClockFace::Slim),
+    Scene::IdleFace(ClockFace::Split),
+    Scene::IdleFace(ClockFace::Stack),
+    Scene::IdleFace(ClockFace::Leaf),
+    Scene::IdleFace(ClockFace::Chip),
+    Scene::IdleFace(ClockFace::Week),
 ];
 
 impl Scene {

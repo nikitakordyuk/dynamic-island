@@ -17,8 +17,8 @@ Fixes from the original are brought in by cherry-picking.
   Code, Codex and other AI plans is left).
 - **Show over games:** FPS, GPU and CPU while a game is in front.
 - **Themes:** Glass (the default), Classic, Pill and Diorama.
-- **Clock styles** for the resting island: Date (the default), Duo, Ring, Dial, Day, Slim and Plain, in Advanced
-  settings → Appearance or the island's menu.
+- **Clock styles** for the resting island: with the date (Date, the default, Split, Stack, Leaf, Chip, Week,
+  Dial) or the time alone (Duo, Ring, Day, Slim, Plain), in Advanced settings → Appearance or the island's menu.
 
 ## Light by design
 

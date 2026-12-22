@@ -36,7 +36,7 @@ use std::collections::HashMap;
 /// The card, in DIPs. Windows' window gives it room for its shadow and is
 /// less tall on a short screen (the content scrolls).
 pub const CARD_W: f32 = 840.0;
-pub const CARD_H: f32 = 580.0;
+pub const CARD_H: f32 = 620.0;
 /// Its corners when the window draws its own (Windows).
 const RADIUS: f32 = 14.0;
 const SIDEBAR_W: f32 = 220.0;
@@ -257,7 +257,9 @@ pub enum Key {
     Clock24,
     SystemHistory,
     IdleLook,
-    ClockFace,
+    /// The faces with a date, and those with the time alone: one setting.
+    ClockDated,
+    ClockTimed,
     HoverDelay,
     CloseDelay,
     Width,
@@ -423,12 +425,13 @@ pub fn blocks(section: Section, st: &AppState) -> Vec<Block> {
             let looks = status::looks(s.theme);
             let look_names = looks.iter().map(|l| idle_name(*l)).collect();
             let shown = status::shown(s.theme, s.idle_style);
-            // No second lines: with both rows the page still fits without scrolling.
+            // No second lines: with the clock's rows the page still fits without scrolling.
             let mut rest = vec![item(Key::IdleLook, "Idle look", None, Ctl::Choice(look_names, looks.iter().position(|l| *l == shown)))];
             // Diorama's picture is its own clock.
             if shown == IdleStyle::Clock && s.theme != Theme::Diorama {
-                let faces = ClockFace::ALL.iter().map(|f| f.name()).collect();
-                rest.push(item(Key::ClockFace, "Clock style", None, Ctl::Choice(faces, ClockFace::ALL.iter().position(|f| *f == s.clock_face))));
+                let faces = |all: &[ClockFace]| Ctl::Choice(all.iter().map(|f| f.name()).collect(), all.iter().position(|f| *f == s.clock_face));
+                rest.push(item(Key::ClockDated, "Clock, date", None, faces(&ClockFace::DATED)));
+                rest.push(item(Key::ClockTimed, "Clock, time only", None, faces(&ClockFace::TIMED)));
             }
             vec![Block::Themes, Block::Group(Some("Island at rest"), rest)]
         }
@@ -592,10 +595,13 @@ pub fn apply(st: &mut AppState, key: Key, act: Act) {
                 _ => return,
             }
         }
-        Key::ClockFace => match act {
-            Act::Pick(i) if i < ClockFace::ALL.len() => s.clock_face = ClockFace::ALL[i],
-            _ => return,
-        },
+        Key::ClockDated | Key::ClockTimed => {
+            let faces: &[ClockFace] = if key == Key::ClockDated { &ClockFace::DATED } else { &ClockFace::TIMED };
+            match act {
+                Act::Pick(i) if i < faces.len() => s.clock_face = faces[i],
+                _ => return,
+            }
+        }
         Key::HoverDelay => match act {
             Act::Pick(i) if i < HOVER.len() => s.hover_delay_ms = HOVER[i].0,
             _ => return,
