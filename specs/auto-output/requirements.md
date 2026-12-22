@@ -1,6 +1,6 @@
 # Requirements: Automatic sound output
 
-Status: Done (checked by hand on the person's PC, 2026-12-22) · R10 added at the person's request · Last updated: 2026-12-22
+Status: Done (checked by hand on the person's PC, 2026-12-22; revision 2: R2 only at sign-in, R4 spares picks made in sound settings) · R10 added at the person's request · Last updated: 2026-12-22
 
 ## Goal
 Keep Windows from playing sound on a device the person didn't choose, above all a Bluetooth speaker that is
@@ -29,8 +29,8 @@ plays only when picked by hand.
   takes it out (the others close up). A line under the rows says what the numbers do. Devices in the order that
   aren't connected are listed dimmed, so they can be taken out.
   - Verified: [x] self-test picture `page-media-outputs` (numbers 1–3, empty rings, a dimmed "Not connected" row, the footnote); clicks on the marks not tried by hand
-- **R2.** WHEN the island starts (the audio worker's first device report) AND the order is not empty THE SYSTEM
-  SHALL make the first connected device of the order Windows' default output, unless it already is.
+- **R2.** WHEN the island starts at sign-in (Windows started it: the Run value's `--autostart` flag; a restart of
+  the island by hand or after an update leaves the sound alone) AND the order is not empty THE SYSTEM SHALL make the first connected device of the order Windows' default output, unless it already is.
   - Verified: [x] `start_picks_the_first_connected_one`; checked by the person on their PC
 - **R3.** WHEN the default output disconnects THE SYSTEM SHALL make the first connected device of the order the
   default, whichever device Windows chose in its place.
@@ -38,7 +38,9 @@ plays only when picked by hand.
 - **R4.** WHEN Windows makes a device outside the order the default by itself as a device connects (the default
   changes within 3 seconds of a device appearing, and the island didn't ask for it) THE SYSTEM SHALL switch back
   to the previous default if it is still connected, else to the first connected device of the order, as soon as
-  Windows reports the change (the 3 seconds only tell Windows' own switch from the person's; they are not a wait).
+  Windows reports the change. Not while a sound settings window is in front (Windows Settings, quick settings, the
+  Sound control panel, the volume mixer, the island): picking a Bluetooth speaker there connects it first, and that
+  is the person's pick, held as in R6 (the 3 seconds only tell Windows' own switch from the person's; they are not a wait).
   - Verified: [x] `the_speaker_grabbing_the_sound_as_it_connects_is_undone` (one report or two); checked by the person with the JBL
 - **R5.** WHEN a device of the order connects (the headphones come back) THE SYSTEM SHALL not switch to it by
   itself; if Windows switches to it on its own, that is kept.
@@ -69,7 +71,7 @@ plays only when picked by hand.
 
 ## Assumptions
 - The rule is on while the order has at least one device; taking every device out turns it off. No separate switch.
-- A restart of the island counts as a start (R2), not only sign-in.
+- A restart of the island (by hand, after an update) does not count as a start for R2 (revision 2); only sign-in does.
 - Only the default and multimedia roles change, as with a manual pick; the communications default (calls) is left
   as it is.
 - If no device of the order is connected, the rule does nothing and Windows' choice stays (even the speaker).

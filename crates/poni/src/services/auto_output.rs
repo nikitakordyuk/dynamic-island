@@ -4,10 +4,15 @@
 //! any. It keeps no timer: times are only compared when a report comes, and
 //! reports come from Windows' own device notifications.
 //!
-//! - At start, sound goes to the first connected device of the order.
+//! - At sign-in (the island started by Windows, `autostart::ARG`), sound goes
+//!   to the first connected device of the order; a restart of the island
+//!   leaves the sound where it is.
 //! - When the default disconnects, too, whatever Windows picked instead.
 //! - When Windows makes a device outside the order the default by itself as
-//!   it connects (a Bluetooth speaker), the previous default comes back.
+//!   it connects (a Bluetooth speaker), the previous default comes back,
+//!   unless a sound settings window is in front ([`sound_settings_in_front`]):
+//!   picking a Bluetooth speaker there connects it first, and that is the
+//!   person's pick.
 //! - A device picked by hand stays; if it goes away and comes back within
 //!   [`HOLD`], it gets the sound back.
 
@@ -65,6 +70,9 @@ struct Held {
 /// What the rule remembers between two reports.
 #[derive(Debug, Default)]
 pub struct AutoWatch {
+    /// The island was started by Windows at sign-in: the first report moves
+    /// the sound to the order's first device.
+    pub at_sign_in: bool,
     started: bool,
     ids: Vec<String>,
     default: Option<String>,
@@ -78,6 +86,11 @@ pub struct AutoWatch {
 }
 
 impl AutoWatch {
+    /// `at_sign_in`: Windows started the island as the person signed in.
+    pub fn new(at_sign_in: bool) -> Self {
+        Self { at_sign_in, ..Default::default() }
+    }
+
     /// The island asked Windows to make `id` the default: by hand (the music
     /// page's list) or by this rule.
     pub fn expect(&mut self, id: &str, manual: bool, now: Instant) {
@@ -91,6 +104,7 @@ impl AutoWatch {
         default: Option<&str>,
         order: &[AutoOutput],
         now: Instant,
+        settings_in_front: bool,
     ) -> Option<String> {
         let ids: Vec<String> = list.iter().map(|o| o.id.clone()).collect();
         let first_report = !self.started;
@@ -136,6 +150,7 @@ impl AutoWatch {
             order,
             first_report,
             held_back,
+            settings_in_front,
         );
 
         self.ids = ids;
@@ -167,6 +182,7 @@ impl AutoWatch {
         order: &[AutoOutput],
         first_report: bool,
         held_back: bool,
+        settings_in_front: bool,
     ) -> Option<String> {
         let resolved: Vec<String> = matches(order, list).into_iter().flatten().collect();
         let first = resolved.first().map(String::as_str);
@@ -174,7 +190,9 @@ impl AutoWatch {
             |target: Option<&str>| target.filter(|t| Some(*t) != default).map(str::to_string);
 
         if first_report {
-            return want(first);
+            // A restart of the island (an update, a crash) keeps the sound
+            // where the person left it.
+            return if self.at_sign_in { want(first) } else { None };
         }
         if held_back {
             return want(self.held.as_ref().map(|h| h.id.as_str()));
@@ -204,12 +222,12 @@ impl AutoWatch {
         }
         let arrived = self.arrived.iter().any(|(a, _)| a == d);
         let in_order = resolved.iter().any(|r| r == d);
-        if arrived && !in_order {
+        if arrived && !in_order && !settings_in_front {
             // Windows grabbed a device outside the order as it connected.
             let back = last_default.filter(|l| ids.iter().any(|i| i == l));
             return want(back.or(first));
         }
-        if !arrived {
+        if !arrived || settings_in_front {
             // Changed in Windows' settings: the person's pick.
             self.held = Some(Held {
                 id: d.to_string(),
@@ -217,6 +235,41 @@ impl AutoWatch {
             });
         }
         None
+    }
+}
+
+/// Whether the window in front is where people pick the sound output:
+/// Windows Settings, the taskbar's quick settings, the old Sound control
+/// panel or the volume mixer (or the island itself).
+pub fn sound_settings_in_front() -> bool {
+    foreground_exe().is_some_and(|exe| is_sound_settings(&exe))
+}
+
+fn is_sound_settings(exe: &str) -> bool {
+    const HOSTS: [&str; 8] = ["systemsettings.exe", "applicationframehost.exe", "shellexperiencehost.exe", "shellhost.exe", "rundll32.exe", "sndvol.exe", "eartrumpet.exe", "dynamic-island.exe"];
+    let name = exe.rsplit(['\\', '/']).next().unwrap_or(exe).to_ascii_lowercase();
+    HOSTS.contains(&name.as_str())
+}
+
+/// The path of the foreground window's program.
+fn foreground_exe() -> Option<String> {
+    use windows::core::PWSTR;
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    unsafe {
+        let w = GetForegroundWindow();
+        if w.is_invalid() {
+            return None;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(w, Some(&mut pid));
+        let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut buf = [0u16; 512];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len).is_ok();
+        let _ = CloseHandle(p);
+        ok.then(|| String::from_utf16_lossy(&buf[..len as usize]))
     }
 }
 
@@ -269,10 +322,38 @@ mod tests {
         order: Vec<AutoOutput>,
     }
 
+    #[test]
+    fn a_restart_leaves_the_sound_where_it_is() {
+        let mut t = T::new();
+        t.w.at_sign_in = false;
+        assert_eq!(t.report(&[HP, RT, DELL, JBL], JBL), None);
+    }
+
+    #[test]
+    fn a_speaker_picked_in_sound_settings_as_it_connects_stays() {
+        let mut t = T::new();
+        assert_eq!(t.report(&[RT, DELL], RT), None);
+        // Picked in Windows Settings: the speaker connects and takes the sound.
+        t.at(1);
+        let r = t.w.update(&list(&[RT, DELL, JBL]), Some(JBL), &t.order, t.now, true);
+        assert_eq!(r, None, "the person's pick, not Windows grabbing it");
+        // A later report keeps it.
+        t.at(5);
+        assert_eq!(t.report(&[RT, DELL, JBL], JBL), None);
+    }
+
+    #[test]
+    fn sound_settings_hosts() {
+        assert!(is_sound_settings(r"C:\Windows\ImmersiveControlPanel\SystemSettings.exe"));
+        assert!(is_sound_settings("ShellHost.exe"));
+        assert!(!is_sound_settings(r"C:\Windows\explorer.exe"));
+        assert!(!is_sound_settings("chrome.exe"));
+    }
+
     impl T {
         fn new() -> Self {
             Self {
-                w: AutoWatch::default(),
+                w: AutoWatch { at_sign_in: true, ..Default::default() },
                 now: Instant::now(),
                 order: order(),
             }
@@ -283,7 +364,7 @@ mod tests {
         }
         fn report(&mut self, ids: &[&str], default: &str) -> Option<String> {
             let d = (!default.is_empty()).then_some(default);
-            let r = self.w.update(&list(ids), d, &self.order, self.now);
+            let r = self.w.update(&list(ids), d, &self.order, self.now, false);
             if let Some(id) = &r {
                 self.w.expect(id, false, self.now);
             }
@@ -430,7 +511,7 @@ mod tests {
             ..out(HP)
         });
         assert_eq!(
-            t.w.update(&moved, Some(JBL), &t.order, t.now),
+            t.w.update(&moved, Some(JBL), &t.order, t.now, false),
             some("hp-other-port")
         );
         assert_eq!(

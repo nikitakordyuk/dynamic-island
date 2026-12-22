@@ -18,3 +18,10 @@ Status: Done · Last updated: 2026-12-22 · Design: [design.md](design.md)
   anyway.
 - Self-test run: `page-media-outputs` ok; 4 checks outside this feature failed (`phone-drop-server`,
   `downloads-tab` ×3), not compared with the base branch.
+
+- Revision 2 (2026-12-22): the person picked the JBL and the sound went back to the monitor. Causes found in the
+  log: each restart of the island (by hand, by the installer) ran R2, and picking a Bluetooth speaker in Windows
+  Settings connects it first, which R4 took for Windows grabbing it. Fix: R2 only with `autostart::ARG` (the Run
+  value now carries it; the island rewrites the value at start while Start with Windows is on), and R4 is skipped
+  while `sound_settings_in_front()`. Tests: `a_restart_leaves_the_sound_where_it_is`,
+  `a_speaker_picked_in_sound_settings_as_it_connects_stays`, `sound_settings_hosts`.

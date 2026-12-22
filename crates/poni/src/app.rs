@@ -675,7 +675,7 @@ impl App {
             cx: 0.0,
             home_cx: 0.0,
             prev_canvas_px: None,
-            auto_output: Default::default(),
+            auto_output: services::auto_output::AutoWatch::new(std::env::args().any(|a| a == crate::autostart::ARG)),
             mask: None,
             motion: None,
             motion_name: "morph",
@@ -747,6 +747,14 @@ impl App {
         if !fake {
             self.services = Some(Services::start(&self.sink, self.hwnd, self.helper, &self.st.settings));
             self.sync_top_watch();
+            // Start with Windows on: its Run value names this exe and the
+            // sign-in flag (an older value had neither the flag nor, after a
+            // move, the right path).
+            if !crate::autostart::packaged() && crate::autostart::is_enabled() {
+                if let Err(e) = crate::autostart::set_enabled(true) {
+                    pwarn!("autostart: refreshing the Run value failed: {e}");
+                }
+            }
             // Claude Code on: its hooks still name this exe (it may have moved).
             if self.st.claude_on() {
                 self.claude_switched(true);
@@ -2217,7 +2225,8 @@ impl App {
             }
             AppEvent::Outputs { list, default } => {
                 let now = std::time::Instant::now();
-                let switch = self.auto_output.update(&list, default.as_deref(), &self.st.settings.auto_outputs, now);
+                let in_front = services::auto_output::sound_settings_in_front();
+                let switch = self.auto_output.update(&list, default.as_deref(), &self.st.settings.auto_outputs, now, in_front);
                 self.st.outputs = list;
                 self.st.output_default = default;
                 // The self-test's fake order must never move the PC's sound.

@@ -51,6 +51,9 @@ pub fn report(sink: EventSink, set: Option<bool>) {
     }
 }
 
+/// The Run value's flag: the island started by Windows at sign-in.
+pub const ARG: &str = "--autostart";
+
 pub fn is_enabled() -> bool {
     if packaged() {
         return task_state().is_ok_and(|s| s == StartupTaskState::Enabled || s == StartupTaskState::EnabledByPolicy);
@@ -71,7 +74,7 @@ pub fn set_enabled(on: bool) -> Result<()> {
     let key = open_run_key(KEY_READ | KEY_WRITE)?;
     let res = if on {
         let exe = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-        let value = format!("\"{exe}\"");
+        let value = format!("\"{exe}\" {ARG}");
         let wide: Vec<u16> = value.encode_utf16().chain(Some(0)).collect();
         let bytes = unsafe { std::slice::from_raw_parts(wide.as_ptr() as *const u8, wide.len() * 2) };
         unsafe { RegSetValueExW(key, VALUE, 0, REG_SZ, Some(bytes)).ok() }
