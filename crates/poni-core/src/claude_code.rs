@@ -93,10 +93,21 @@ fn cut(s: &str, n: usize) -> String {
     s.chars().take(n).collect()
 }
 
-/// "C:\Users\me\code\island\" → "island".
+/// "C:\Users\me\code\island\" → "island". A worktree the Claude app
+/// made (`<project>\.claude\worktrees\<random-name>`) is named for its
+/// project; a chat without a folder (`scratch-<date>-<id>`) is "No project".
 pub fn project_name(cwd: &str) -> String {
     let t = cwd.trim_end_matches(['/', '\\']);
-    let name = t.rsplit(['/', '\\']).next().unwrap_or("");
+    let parts: Vec<&str> = t.split(['/', '\\']).filter(|p| !p.is_empty()).collect();
+    if let Some(i) = parts.windows(2).rposition(|w| w[0] == ".claude" && w[1] == "worktrees") {
+        if i > 0 {
+            return cut(parts[i - 1], PROJECT_MAX);
+        }
+    }
+    let name = parts.last().copied().unwrap_or("");
+    if name.starts_with("scratch-") && name.len() > "scratch-".len() + 10 && name.as_bytes()["scratch-".len()].is_ascii_digit() {
+        return "No project".to_string();
+    }
     cut(if name.is_empty() { t } else { name }, PROJECT_MAX)
 }
 
@@ -505,6 +516,9 @@ mod tests {
     fn project_is_the_last_folder() {
         assert_eq!(project_name(r"C:\Users\me\code\island\"), "island");
         assert_eq!(project_name("/home/me/app"), "app");
+        assert_eq!(project_name(r"C:\Users\me\code\island\.claude\worktrees\elated-babbage-e6e472"), "island");
+        assert_eq!(project_name(r"C:\Users\me\AppData\scratch-2026-12-21-5d0c34"), "No project");
+        assert_eq!(project_name("/home/me/scratch-notes"), "scratch-notes");
         assert_eq!(project_name(""), "");
         assert_eq!(project_name(&"x".repeat(200)).len(), PROJECT_MAX);
     }

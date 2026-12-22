@@ -17,7 +17,7 @@ use crate::ui::{wid_n, Ui};
 use poni_core::claude_code::{Session, State};
 use poni_core::geom::{palette, Point, Rect};
 
-const ROW_H: f32 = 60.0;
+const ROW_H: f32 = 62.0;
 const MIN_H: f32 = 120.0;
 const MAX_ROWS: usize = 4;
 const MORE_H: f32 = 18.0;
@@ -69,10 +69,13 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
     for (i, s) in list.iter().take(MAX_ROWS).enumerate() {
         let r = Rect::new(area.x, area.y + i as f32 * ROW_H, area.w, ROW_H);
         // The whole row is a button: the session's window comes forward.
-        let resp = ui.button(wid_n("claude.row", i as u64), Rect::new(r.x - ROW_BLEED, r.y, r.w + 2.0 * ROW_BLEED, r.h - 2.0));
+        // The wash spans the whole row but a hair at each edge, so the
+        // third line's descenders stay inside it.
+        let wash_r = Rect::new(r.x - ROW_BLEED, r.y + 1.0, r.w + 2.0 * ROW_BLEED, r.h - 2.0);
+        let resp = ui.button(wid_n("claude.row", i as u64), wash_r);
         if resp.hovered {
             let wash = if resp.pressed { palette::SURFACE_PRESSED } else { palette::SURFACE_HOVER };
-            ui.c.fill_rrect(Rect::new(r.x - ROW_BLEED, r.y - 2.0, r.w + 2.0 * ROW_BLEED, r.h - 2.0), 10.0, wash);
+            ui.c.fill_rrect(wash_r, 10.0, wash);
         }
         if resp.clicked {
             open = Some(s.window);
@@ -97,8 +100,8 @@ fn row(ui: &mut Ui, st: &AppState, s: &Session, r: Rect) {
         State::Working => palette::TEXT,
         State::Done | State::Idle => palette::TEXT_DIM,
     };
-    let line_h = 18.0;
-    let top = r.y + 3.0;
+    let line_h = 17.0;
+    let top = r.y + 5.0;
     ui.c.fill_circle(Point::new(r.x + 8.0, top + line_h / 2.0), DOT, dot);
     // First line: the project and its state; how long ago on the right.
     let ago_ts = TextStyle::footnote().tabular().right().color(palette::TEXT_DIM);
@@ -116,12 +119,12 @@ fn row(ui: &mut Ui, st: &AppState, s: &Session, r: Rect) {
     // Then the task and what it does now (nothing once done).
     let mut y = top + line_h;
     if !s.task.is_empty() {
-        ui.c.text(&s.task, Rect::new(x, y, r.right() - x, 18.0), &TextStyle::footnote().color(palette::TEXT));
-        y += 18.0;
+        ui.c.text(&s.task, Rect::new(x, y, r.right() - x, 17.0), &TextStyle::footnote().color(palette::TEXT));
+        y += 17.0;
     }
     if !s.action.is_empty() && matches!(state, State::Working | State::Waiting) {
         let col = if waiting { CLAUDE_ORANGE } else { palette::TEXT_DIM };
-        ui.c.text(&s.action, Rect::new(x, y, r.right() - x, 18.0), &TextStyle::footnote().color(col));
+        ui.c.text(&s.action, Rect::new(x, y, r.right() - x, 17.0), &TextStyle::footnote().color(col));
     }
 }
 
