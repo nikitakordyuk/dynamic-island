@@ -76,6 +76,12 @@ at the top right when nothing plays). Click it for every active output device, a
 Sound, and pick one: it becomes Windows' default output. The list follows Windows' own device notifications;
 nothing polls.
 
+The circle at each device's right puts it in the automatic order (1, 2, 3; a click on a number takes it out). With
+an order, sound goes to its first connected device when the island starts and when the device in use goes away,
+and if Windows moves sound to a device outside the order as it connects (a Bluetooth speaker), it goes back.
+A device you pick yourself, here or in Windows, stays; switched off and on within 10 minutes, it gets the sound
+back.
+
 ### Claude Code
 
 Switch on **Claude Code** in **+** and the island shows your Claude Code sessions: a spark and the number of

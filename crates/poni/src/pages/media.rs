@@ -307,7 +307,7 @@ pub fn height(st: &AppState) -> f32 {
     let base = if st.media.is_some() { H_SESSION } else { H_EMPTY };
     // The list of output devices may need more room than the player.
     if st.ui.outputs_open {
-        base.max(outputs_h(st.outputs.len()))
+        base.max(outputs_h(st))
     } else {
         base
     }
@@ -342,9 +342,50 @@ const OUT_PAD: f32 = 8.0;
 const OUT_BTN_H: f32 = SOURCE_H;
 const OUT_LABEL_MAX: f32 = 160.0;
 
-/// The list's height for `n` devices.
-fn outputs_h(n: usize) -> f32 {
-    n.max(1) as f32 * OUT_ROW_H + 2.0 * OUT_PAD
+const OUT_NOTE_H: f32 = 20.0;
+const OUT_MARK: f32 = 18.0;
+
+/// The list's height: a row per connected device and per device of the
+/// automatic order that isn't connected, and the footnote.
+fn outputs_h(st: &AppState) -> f32 {
+    let away = auto_away(st).len();
+    (st.outputs.len() + away).max(1) as f32 * OUT_ROW_H + 2.0 * OUT_PAD + OUT_NOTE_H
+}
+
+/// The entries of the automatic order with no connected device, by index.
+fn auto_away(st: &AppState) -> Vec<usize> {
+    let m = crate::services::auto_output::matches(&st.settings.auto_outputs, &st.outputs);
+    m.iter().enumerate().filter(|(_, id)| id.is_none()).map(|(i, _)| i).collect()
+}
+
+/// A device's place in the automatic order (its entry's index), if any.
+pub(crate) fn auto_place(st: &AppState, id: &str) -> Option<usize> {
+    let m = crate::services::auto_output::matches(&st.settings.auto_outputs, &st.outputs);
+    m.iter().position(|x| x.as_deref() == Some(id))
+}
+
+/// The automatic order's mark at a row's right: the place number on an
+/// accent disc, or a faint ring ("+" under the pointer). Returns true when
+/// clicked; the row's own click is ignored then.
+fn auto_mark(ui: &mut Ui, st: &AppState, row: Rect, key: u64, place: Option<usize>) -> bool {
+    let c = Point::new(row.right() - 18.0, row.center().y);
+    let r = Rect::from_center(c, OUT_MARK + 8.0, OUT_MARK + 8.0);
+    let resp = ui.button(wid_n("media_output_auto", key), r);
+    match place {
+        Some(i) => {
+            ui.c.fill_circle(c, OUT_MARK / 2.0, if resp.hovered { st.accent.mul_alpha(0.8) } else { st.accent });
+            let ts = TextStyle::caption().weight(Weight::Semibold).color(palette::ON_ACCENT).center();
+            ui.c.text(&(i + 1).to_string(), Rect::from_center(c, OUT_MARK, OUT_MARK), &ts);
+        }
+        None => {
+            ui.c.stroke_circle(c, OUT_MARK / 2.0 - 0.5, if resp.hovered { palette::TEXT_DIM } else { palette::TEXT_FAINT.mul_alpha(0.6) }, 1.0);
+            if resp.hovered {
+                let ts = TextStyle::caption().weight(Weight::Semibold).color(palette::TEXT_DIM).center();
+                ui.c.text("+", Rect::from_center(c, OUT_MARK, OUT_MARK), &ts);
+            }
+        }
+    }
+    resp.clicked
 }
 
 /// The output button's text: the current device ("JBL Flip 7"), else its
@@ -388,7 +429,7 @@ thread_local! {
 /// A row makes its device the default; a click beside the rows, or the
 /// pointer leaving the page, closes the list.
 fn draw_outputs(ui: &mut Ui, st: &mut AppState, area: Rect) {
-    let panel = Rect::new(area.x, area.y, area.w, outputs_h(st.outputs.len()).min(area.h));
+    let panel = Rect::new(area.x, area.y, area.w, outputs_h(st).min(area.h));
     if !ui.hovered(area) && ui.input.mouse.is_some() {
         st.ui.outputs_open = false;
         return;
@@ -397,7 +438,10 @@ fn draw_outputs(ui: &mut Ui, st: &mut AppState, area: Rect) {
     ui.c.stroke_rrect(panel, 14.0, palette::BORDER, 1.0);
     let mut close = ui.button(wid("media_outputs_bg"), area).clicked;
     let mut pick = None;
+    // A mark click: add the device to the automatic order, or take the entry out.
+    let mut mark: Option<Result<usize, usize>> = None;
     let current = st.output_default.clone();
+    let text_w = |r: Rect, x: f32| r.right() - x - 8.0 - OUT_MARK - 12.0;
     for (i, o) in st.outputs.iter().enumerate() {
         let r = Rect::new(panel.x + 6.0, panel.y + OUT_PAD + i as f32 * OUT_ROW_H, panel.w - 12.0, OUT_ROW_H);
         let resp = ui.button(wid_n("media_output_row", i as u64), r);
@@ -412,13 +456,50 @@ fn draw_outputs(ui: &mut Ui, st: &mut AppState, area: Rect) {
         }
         let x = r.x + 34.0;
         let name = if o.name.is_empty() { &o.device } else { &o.name };
-        ui.c.text(name, Rect::new(x, r.y + 3.0, r.right() - x - 8.0, 18.0), &TextStyle::body().weight(Weight::Semibold));
+        ui.c.text(name, Rect::new(x, r.y + 3.0, text_w(r, x), 18.0), &TextStyle::body().weight(Weight::Semibold));
         if !o.device.is_empty() && !o.name.is_empty() {
-            ui.c.text(&o.device, Rect::new(x, r.y + 20.0, r.right() - x - 8.0, 16.0), &TextStyle::footnote().color(palette::TEXT_DIM));
+            ui.c.text(&o.device, Rect::new(x, r.y + 20.0, text_w(r, x), 16.0), &TextStyle::footnote().color(palette::TEXT_DIM));
         }
-        if resp.clicked {
+        let place = auto_place(st, &o.id);
+        if auto_mark(ui, st, r, i as u64, place) {
+            mark = Some(place.ok_or(i));
+        } else if resp.clicked {
             pick = Some((o.id.clone(), on));
         }
+    }
+    // Devices of the order that aren't connected: dimmed, only the mark live.
+    let n = st.outputs.len();
+    let away = auto_away(st);
+    for (k, &e) in away.iter().enumerate() {
+        let r = Rect::new(panel.x + 6.0, panel.y + OUT_PAD + (n + k) as f32 * OUT_ROW_H, panel.w - 12.0, OUT_ROW_H);
+        let entry = &st.settings.auto_outputs[e];
+        let x = r.x + 34.0;
+        let name = if entry.name.is_empty() { &entry.device } else { &entry.name };
+        ui.c.text(name, Rect::new(x, r.y + 3.0, text_w(r, x), 18.0), &TextStyle::body().weight(Weight::Semibold).color(palette::TEXT_FAINT));
+        let under = if entry.device.is_empty() { "Not connected".to_string() } else { format!("{} \u{b7} Not connected", entry.device) };
+        ui.c.text(&under, Rect::new(x, r.y + 20.0, text_w(r, x), 16.0), &TextStyle::footnote().color(palette::TEXT_FAINT));
+        if auto_mark(ui, st, r, 1000 + e as u64, Some(e)) {
+            mark = Some(Ok(e));
+        }
+    }
+    let note_y = panel.y + OUT_PAD + (n + away.len()) as f32 * OUT_ROW_H;
+    ui.c.text(
+        "Numbered: played automatically, the first connected one wins",
+        Rect::new(panel.x + 16.0, note_y, panel.w - 32.0, OUT_NOTE_H),
+        &TextStyle::footnote().color(palette::TEXT_FAINT),
+    );
+    match mark {
+        Some(Ok(entry)) => {
+            st.settings.auto_outputs.remove(entry);
+            st.cmd(Command::SaveSettings);
+        }
+        Some(Err(row)) => {
+            let o = &st.outputs[row];
+            let add = poni_core::settings::AutoOutput { id: o.id.clone(), name: o.name.clone(), device: o.device.clone() };
+            st.settings.auto_outputs.push(add);
+            st.cmd(Command::SaveSettings);
+        }
+        None => {}
     }
     if let Some((id, on)) = pick {
         if !on {

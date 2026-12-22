@@ -5,6 +5,7 @@ pub mod addons;
 pub mod applemusic;
 pub mod applemusic_ui;
 pub mod audio;
+pub mod auto_output;
 pub mod backdrop;
 pub mod bluetooth;
 pub mod claude_hooks;
