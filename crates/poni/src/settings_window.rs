@@ -29,6 +29,7 @@ use crate::state::AppState;
 use crate::ui::{wid, wid_n, CursorKind, Hit, Input, MouseButton, PillStyle, Ui, PILL_SMALL};
 use crate::version::VERSION;
 use poni_core::geom::{palette, Color, Point, Rect};
+use poni_core::look;
 use poni_core::settings::{ClockFace, IdleStyle, MonitorChoice, Theme};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -790,6 +791,10 @@ impl View {
         self.input.just_pressed = true;
         self.input.press_pos = Some(p);
         self.input.pressed_id = self.hit_at(p).map(|h| h.id);
+        // A press anywhere else leaves the text field.
+        if self.input.focused.is_some() && self.input.focused != self.input.pressed_id {
+            self.input.focused = None;
+        }
     }
 
     /// The button came up at `p`: a click when it's still on what it went
@@ -1493,6 +1498,121 @@ fn draw_themes(ui: &mut Ui, st: &mut AppState, r: Rect, view: Rect, sf: &Surface
         st.settings.theme = t;
         st.cmd(Command::SaveSettings);
     }
+    if st.settings.theme == Theme::Glass {
+        let last = theme_card(r, THEMES.len() - 1);
+        let x = last.right() + THEME_GAP;
+        draw_glass_color(ui, st, Rect::new(x, last.y, r.right() - x, last.h), view, sf);
+    }
+}
+
+/// The hue strip's steps, and the pastel it picks (lilac's own strength).
+const HUES: usize = 48;
+const HUE_SAT: f32 = 0.89;
+const HUE_LIGHT: f32 = 0.894;
+const SWATCH_R: f32 = 11.0;
+const CODE_W: f32 = 104.0;
+
+/// The hue strip's colour at `step`.
+fn hue_color(step: usize) -> Color {
+    look::from_hsl(step as f32 / HUES as f32, HUE_SAT, HUE_LIGHT)
+}
+
+/// The Glass theme's colour, beside the last theme card: clear or one of a
+/// few, any hue on a strip, or a colour typed as a code. Taken at once, so
+/// the island shows it while the strip is dragged.
+fn draw_glass_color(ui: &mut Ui, st: &mut AppState, r: Rect, view: Rect, sf: &Surfaces) {
+    if visible(r, view).is_none() {
+        return;
+    }
+    fill_group(ui, r, sf.group);
+    let accent = st.accent;
+    let at = r.inset(ROW_PAD, 0.0);
+    let was = st.settings.glass_color.clone();
+    let color = look::parse_hex(&was);
+    let mut pick: Option<String> = None;
+    ui.c.text("Glass colour", Rect::new(at.x, r.y + 10.0, at.w, 19.0), &TextStyle::body().weight(Weight::Semibold));
+    // Clear glass, then the colours.
+    let gap = (at.w - 2.0 * SWATCH_R) / look::GLASS_COLORS.len() as f32;
+    let codes = std::iter::once("").chain(look::GLASS_COLORS.iter().map(|c| c.1));
+    for (i, code) in codes.enumerate() {
+        let c = Point::new(at.x + SWATCH_R + i as f32 * gap, r.y + 50.0);
+        let cell = Rect::from_center(c, 2.0 * SWATCH_R + 8.0, 2.0 * SWATCH_R + 8.0);
+        let resp = visible(cell, view).map(|hit| ui.button(wid_n("settingswin.glasscolor", i as u64), hit)).unwrap_or_default();
+        let on = color == look::parse_hex(code);
+        match look::parse_hex(code) {
+            Some(fill) => ui.c.unthemed(|cv| cv.fill_circle(c, SWATCH_R, fill)),
+            None => {
+                // Clear: an empty ring, struck through.
+                ui.c.line(Point::new(c.x - 6.5, c.y + 6.5), Point::new(c.x + 6.5, c.y - 6.5), palette::TEXT_DIM, 1.5);
+            }
+        }
+        ui.c.stroke_circle(c, SWATCH_R - 0.5, Color::white(0.22), 1.0);
+        if on {
+            ui.c.stroke_circle(c, SWATCH_R + 3.0, accent, 2.0);
+        } else if resp.hovered {
+            ui.c.stroke_circle(c, SWATCH_R + 3.0, Color::white(0.25), 1.5);
+        }
+        if resp.clicked {
+            pick = Some(code.to_string());
+        }
+    }
+    // Any hue.
+    let strip = Rect::new(at.x, r.y + 78.0, at.w, 12.0);
+    let resp = visible(strip.inset(0.0, -5.0), view).map(|hit| ui.button(wid("settingswin.glasshue"), hit)).unwrap_or_default();
+    ui.c.unthemed(|cv| {
+        let w = strip.w / HUES as f32;
+        for i in 0..HUES {
+            // The ends are round; the pieces between overlap, so no seams show.
+            let piece = Rect::new(strip.x + i as f32 * w, strip.y, if i + 1 < HUES { w + 1.0 } else { w }, strip.h);
+            if i == 0 || i + 1 == HUES {
+                let x = if i == 0 { strip.x } else { strip.right() - strip.h };
+                cv.fill_rrect(Rect::new(x, strip.y, strip.h, strip.h), strip.h / 2.0, hue_color(i));
+            }
+            if piece.x >= strip.x + strip.h / 2.0 && piece.right() <= strip.right() - strip.h / 2.0 + 1.0 {
+                cv.fill_rect(piece, hue_color(i));
+            }
+        }
+    });
+    if let Some(p) = ui.input.mouse.filter(|_| resp.pressed) {
+        let k = ((p.x - strip.x) / strip.w).clamp(0.0, 1.0);
+        pick = Some(look::to_hex(hue_color(((k * HUES as f32) as usize).min(HUES - 1))));
+    }
+    let shown = pick.as_deref().and_then(look::parse_hex).or(color);
+    if let Some(c) = shown.filter(|c| look::to_hsl(*c).1 > 0.02) {
+        let k = look::to_hsl(c).0;
+        let knob = Point::new((strip.x + (k + 0.5 / HUES as f32) * strip.w).clamp(strip.x + 6.0, strip.right() - 6.0), strip.center().y);
+        ui.c.unthemed(|cv| {
+            cv.fill_circle(knob, 9.0, Color::hex(0xFFFFFE));
+            cv.stroke_circle(knob, 9.0, Color::black(0.25), 1.0);
+            cv.fill_circle(knob, 6.0, c);
+        });
+    }
+    // Its code: the picked colour's, until it's typed over.
+    let field = Rect::new(at.x, r.y + 110.0, CODE_W, 30.0);
+    let id = wid("settingswin.glasscode");
+    let mut typed = if ui.input.focused == Some(id) { CODE_TYPED.with(|t| t.borrow().clone()) } else { pick.clone().unwrap_or_else(|| was.clone()) };
+    let resp = ui.text_input(id, field, &mut typed, "#D6CCFC", 7);
+    if resp.changed || resp.submitted {
+        if let Some(c) = look::parse_hex(&typed) {
+            pick = Some(look::to_hex(c));
+        }
+    }
+    if resp.submitted {
+        ui.blur();
+    }
+    CODE_TYPED.with(|t| *t.borrow_mut() = typed);
+    let name = look::GLASS_COLORS.iter().find(|c| look::parse_hex(c.1) == shown).map(|c| c.0);
+    let line = if pick.as_deref() == Some("") || shown.is_none() { "Clear" } else { name.unwrap_or("Your colour") };
+    ui.c.text(line, Rect::new(field.right() + 12.0, field.y, at.right() - field.right() - 12.0, field.h), &TextStyle::footnote().color(palette::TEXT_DIM));
+    if let Some(code) = pick.filter(|p| *p != was) {
+        st.settings.glass_color = code;
+        st.cmd(Command::SaveSettings);
+    }
+}
+
+thread_local! {
+    /// The colour's code while it's typed (it isn't a colour until it's whole).
+    static CODE_TYPED: RefCell<String> = const { RefCell::new(String::new()) };
 }
 
 thread_local! {

@@ -46,6 +46,10 @@ pub struct GlassParams {
     /// Tint toward black (dark glass) and toward white (light glass).
     pub tint_dark: f32,
     pub tint_light: f32,
+    /// What those tints go toward: black and near white, or a glass
+    /// colour's own two tones.
+    pub tone_dark: [f32; 3],
+    pub tone_light: [f32; 3],
     /// Smoked glass (no screen copy): the looks' grounds.
     pub ground_dark: Color,
     pub ground_light: Color,
@@ -110,6 +114,8 @@ struct Consts {
     copy: [f32; 4],
     probe: [f32; 4],
     origin: [f32; 4],
+    tone_dark: [f32; 4],
+    tone_light: [f32; 4],
 }
 
 type D3DCompileFn = unsafe extern "system" fn(
@@ -384,6 +390,8 @@ impl GlassPass {
             copy: [cw as f32, ch as f32, p.saturation, p.dispersion],
             probe: [p.probe_x as f32, if p.probe { 1.0 } else { 0.0 }, p.lens, if use_copy { 1.0 } else { poni_core::glass::SMOKED_OPACITY }],
             origin: [p.copy_origin.0, p.copy_origin.1, 0.0, 0.0],
+            tone_dark: [p.tone_dark[0], p.tone_dark[1], p.tone_dark[2], 0.0],
+            tone_light: [p.tone_light[0], p.tone_light[1], p.tone_light[2], 0.0],
         };
         ctx.UpdateSubresource(&self.cb, 0, None, &k as *const Consts as *const c_void, 0, 0);
         let (x0, y0) = (area.left.clamp(0, surf_w), area.top.clamp(0, surf_h));
@@ -427,7 +435,7 @@ use crate::gfx::Gfx;
 use crate::services::backdrop::{Backdrop, Frame, Status};
 use crate::window;
 use poni_core::glass::{shadow_alpha, thickness, tint_for_contrast, Flip, TEXT_CONTRAST};
-use poni_core::look::{GLASS_DARK, GLASS_LIGHT};
+use poni_core::look::{GlassTint, GLASS_DARK, GLASS_LIGHT};
 use std::sync::Arc;
 use windows::Win32::Foundation::HWND;
 
@@ -455,6 +463,8 @@ pub struct Glass {
     flip_seeded: bool,
     /// Windows apps are in light mode (the open island follows it).
     pub app_light: bool,
+    /// The colour picked for the glass (`Settings::glass_color`).
+    pub tint: Option<GlassTint>,
     light_mix: f32,
     /// Why the copy stopped for good (smoked glass from then on).
     stopped: Option<String>,
@@ -483,6 +493,7 @@ impl Glass {
             flip: Flip::new(false),
             flip_seeded: false,
             app_light,
+            tint: None,
             light_mix: if app_light { 1.0 } else { 0.0 },
             stopped: None,
             probe_hits: 0,
@@ -661,6 +672,12 @@ impl Glass {
         let th = thickness(body.h);
         self.probe_px = probe_x(body, scale);
         let ink_dark = [GLASS_LIGHT.ink.r, GLASS_LIGHT.ink.g, GLASS_LIGHT.ink.b];
+        let rgb = |c: Color| [c.r, c.g, c.b];
+        // Coloured glass deepens further, or what's behind it hides the colour.
+        let (tone_dark, tone_light, least) = match &self.tint {
+            Some(t) => (rgb(t.dark), rgb(t.light), (COLOR_LEAST, COLOR_LEAST)),
+            None => ([0.0; 3], [0.985; 3], (0.34, 0.42)),
+        };
         let (tint_dark, tint_light, busy) = match under {
             Some(u) => {
                 // The material as the shader makes it: frosted, then saturated.
@@ -670,12 +687,12 @@ impl Glass {
                 let l = 0.2126 * u.median[0] + 0.7152 * u.median[1] + 0.0722 * u.median[2];
                 let m = u.median.map(|c| (l + (c - l) * SATURATION).clamp(0.0, 1.0));
                 (
-                    tint_for_contrast(m, [1.0; 3], [0.0; 3], 0.34, 0.85, TEXT_CONTRAST),
-                    tint_for_contrast(m, ink_dark, [0.985; 3], 0.42, 0.88, TEXT_CONTRAST),
+                    tint_for_contrast(m, [1.0; 3], tone_dark, least.0, 0.85, TEXT_CONTRAST),
+                    tint_for_contrast(m, ink_dark, tone_light, least.1, 0.88, TEXT_CONTRAST),
                     u.busy,
                 )
             }
-            None => (0.34, 0.42, 0.0),
+            None => (least.0, least.1, 0.0),
         };
         let mix = self.light_mix;
         let p = GlassParams {
@@ -688,8 +705,10 @@ impl Glass {
             light_mix: mix,
             tint_dark,
             tint_light,
-            ground_dark: GLASS_DARK.ground,
-            ground_light: GLASS_LIGHT.ground,
+            tone_dark,
+            tone_light,
+            ground_dark: self.tint.map_or(GLASS_DARK.ground, |t| t.dark),
+            ground_light: self.tint.map_or(GLASS_LIGHT.ground, |t| t.light),
             rim: 0.80 + 0.15 * mix,
             glow: 0.09 + 0.01 * mix,
             light_dir: (-0.6, -0.8),
@@ -720,6 +739,9 @@ impl Glass {
         gfx.glass_clear_copy();
     }
 }
+
+/// The least of its own colour a coloured glass shows.
+const COLOR_LEAST: f32 = 0.66;
 
 /// How much the glass boosts colour (Apple's glass is vivid, not grey).
 const SATURATION: f32 = 1.45;

@@ -633,7 +633,7 @@ impl App {
         st.now = clock::mono();
         st.local = clock::local_now();
         st.unix = clock::unix_now();
-        st.accent = theme_accent(st.settings.theme);
+        st.accent = theme_accent(&st.settings);
         // Notifications only where Windows lets this copy read them (the Store copy).
         st.notify_can = crate::autostart::packaged();
         let mode = Mode::Idle;
@@ -1393,7 +1393,7 @@ impl App {
                     self.glass.app_light = services::apps_use_light_theme();
                 }
                 if msg == WM_SETTINGCHANGE && self.st.settings.theme == Theme::Glass {
-                    self.st.accent = theme_accent(Theme::Glass);
+                    self.st.accent = theme_accent(&self.st.settings);
                 } else if msg == WM_SETTINGCHANGE && self.st.settings.theme != Theme::Diorama {
                     if let Some(a) = services::system_accent() {
                         self.st.accent = a;
@@ -1696,6 +1696,34 @@ impl App {
                 self.paint_settings(deferred);
                 None
             }
+            // Typing in its one text field (the glass's colour).
+            WM_CHAR if w.view.input.focused.is_some() => {
+                if let Some(c) = char::from_u32(wp.0 as u32).filter(|c| !c.is_control()) {
+                    w.view.input.keys.push(KeyInput::Char(c));
+                    self.paint_settings(deferred);
+                }
+                Some(LRESULT(0))
+            }
+            WM_KEYDOWN if w.view.input.focused.is_some() => {
+                let ctrl = unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0;
+                let keys: Vec<KeyInput> = match VIRTUAL_KEY(wp.0 as u16) {
+                    VK_BACK => vec![KeyInput::Backspace],
+                    VK_DELETE => vec![KeyInput::Delete],
+                    VK_RETURN => vec![KeyInput::Enter],
+                    VK_ESCAPE => vec![KeyInput::Escape],
+                    VK_LEFT => vec![KeyInput::Left],
+                    VK_RIGHT => vec![KeyInput::Right],
+                    VK_HOME => vec![KeyInput::Home],
+                    VK_END => vec![KeyInput::End],
+                    VK_V if ctrl => services::clipboard::read_text(hwnd).unwrap_or_default().chars().filter(|c| !c.is_control()).take(64).map(KeyInput::Char).collect(),
+                    _ => Vec::new(),
+                };
+                if !keys.is_empty() {
+                    w.view.input.keys.extend(keys);
+                    self.paint_settings(deferred);
+                }
+                Some(LRESULT(0))
+            }
             WM_KEYDOWN => {
                 let ctrl = unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0;
                 if wp.0 == VK_ESCAPE.0 as usize || (ctrl && wp.0 == b'W' as usize) {
@@ -1972,8 +2000,8 @@ impl App {
         // Show over games and Hide in full-screen apps follow each other.
         self.st.settings.pair_game_stats(before);
         let now = &self.st.settings;
-        if before.theme != now.theme {
-            self.st.accent = theme_accent(now.theme);
+        if before.theme != now.theme || before.glass_color != now.glass_color {
+            self.st.accent = theme_accent(now);
         }
         if before.hide_in_fullscreen != now.hide_in_fullscreen {
             // Apply at once: show the island over the full-screen app, or hide it.
@@ -3438,13 +3466,14 @@ impl App {
         let mut glass_moving = false;
         let glass = if glass_theme && !hidden_idle {
             let small = !matches!(mode, Mode::Expanded(_));
+            self.glass.tint = poni_core::look::glass_tint(&self.st.settings.glass_color);
             let (light, p, moving) = self.glass.frame(body, geom.r, SHOULDER, small, now, dt, scale, &mut self.gfx);
             glass_moving = moving;
-            self.gfx.set_look(poni_core::look::glass(light));
+            self.gfx.set_look(poni_core::look::glass_in(light, self.glass.tint.as_ref()));
             self.gfx.prepare_glass(&p, canvas_px);
             Some(p)
         } else {
-            self.gfx.set_look(pill::look(&self.st, false));
+            self.gfx.set_look(*pill::look(&self.st, false));
             None
         };
         let (repaint, anim, focus, ui_live) = match self.gfx.begin(dirty) {
@@ -4267,6 +4296,56 @@ impl App {
         w.take_capture()
     }
 
+    /// The Glass colour's panel used through the window's own messages:
+    /// a click on lilac, the strip dragged, a code typed over. Returns the
+    /// colour after each. The settings go back afterwards.
+    pub fn selftest_glass_color(&mut self) -> Vec<String> {
+        use crate::ui::{wid, wid_n};
+        let before = self.st.settings.clone();
+        self.st.settings.theme = Theme::Glass;
+        self.st.settings.glass_color.clear();
+        let _ = self.selftest_settings_shot(Section::Appearance, false);
+        let mut deferred = Vec::new();
+        let mut seen = Vec::new();
+        let place = |app: &App, id: u64| app.settings_win.as_ref().and_then(|w| Some((w.hwnd, w.scale(), w.view.hit_rect(id)?)));
+        let spots = [wid_n("settingswin.glasscolor", 1), wid("settingswin.glasshue"), wid("settingswin.glasscode")].map(|id| place(self, id));
+        if let [Some((hwnd, s, lilac)), Some((_, _, strip)), Some((_, _, code))] = spots {
+            let mut send = |app: &mut App, msg: u32, wp: usize, p: Point| {
+                let lp = ((p.y * s) as i32) << 16 | ((p.x * s) as i32 & 0xffff);
+                app.handle_settings_window(hwnd, msg, WPARAM(wp), LPARAM(lp as isize), &mut deferred);
+            };
+            let c = lilac.center();
+            send(self, WM_MOUSEMOVE, 0, c);
+            send(self, WM_LBUTTONDOWN, 0, c);
+            send(self, WM_LBUTTONUP, 0, c);
+            seen.push(self.st.settings.glass_color.clone());
+            let at = |k: f32| Point::new(strip.x + strip.w * k, strip.center().y);
+            send(self, WM_LBUTTONDOWN, 0, at(0.05));
+            send(self, WM_MOUSEMOVE, 0, at(0.40));
+            // Off the strip while held: still dragging.
+            send(self, WM_MOUSEMOVE, 0, Point::new(at(0.505).x, strip.y - 30.0));
+            send(self, WM_LBUTTONUP, 0, at(0.505));
+            seen.push(self.st.settings.glass_color.clone());
+            send(self, WM_LBUTTONDOWN, 0, code.center());
+            send(self, WM_LBUTTONUP, 0, code.center());
+            for _ in 0..7 {
+                send(self, WM_KEYDOWN, VK_BACK.0 as usize, c);
+            }
+            for ch in "#ffb3a".chars() {
+                send(self, WM_CHAR, ch as usize, c);
+            }
+            // Not whole yet: the strip's colour stays.
+            seen.push(self.st.settings.glass_color.clone());
+            send(self, WM_CHAR, '7' as usize, c);
+            send(self, WM_KEYDOWN, VK_RETURN.0 as usize, c);
+            seen.push(self.st.settings.glass_color.clone());
+        }
+        let now = self.st.settings.clone();
+        self.st.settings = before;
+        self.settings_changed(&now);
+        seen
+    }
+
     pub fn selftest_close_settings(&mut self) {
         self.close_settings_window();
     }
@@ -4341,7 +4420,7 @@ impl App {
 
     /// Self-test: the last frame's glass came from the shader, the backdrop
     /// is on the GPU, and the look content was painted in.
-    pub fn selftest_glass_state(&self) -> (bool, bool, &'static poni_core::look::Look) {
+    pub fn selftest_glass_state(&self) -> (bool, bool, poni_core::look::Look) {
         (self.gfx.glass_drew(), self.gfx.glass_has_copy(), self.gfx.look())
     }
 
@@ -4479,10 +4558,14 @@ impl App {
     }
 }
 
-/// Diorama's own accent (which its day and night looks paint as theirs),
-/// Windows' accent colour otherwise.
-fn theme_accent(theme: Theme) -> Color {
-    if theme == Theme::Diorama {
+/// Diorama's own accent (which its day and night looks paint as theirs), a
+/// coloured glass's, Windows' accent colour otherwise.
+pub(crate) fn theme_accent(s: &Settings) -> Color {
+    let theme = s.theme;
+    let tint = poni_core::look::glass_tint(&s.glass_color).filter(|_| theme == Theme::Glass);
+    if let Some(t) = tint {
+        t.accent
+    } else if theme == Theme::Diorama {
         poni_core::look::DIORAMA_ACCENT
     } else if theme == Theme::Glass {
         services::system_accent_base().unwrap_or(palette::BLUE)

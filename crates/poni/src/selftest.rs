@@ -40,6 +40,9 @@
 //! their own times), whenever CI runs it; PONI_SELFTEST_DIORAMA=night holds
 //! them at 21:30 instead: every scene in the night look.
 //!
+//! PONI_SELFTEST_GLASS_COLOR=#D6CCFC puts Glass in that colour (clear glass
+//! without it).
+//!
 //! PONI_SELFTEST_ONLY=idle-clock runs only the scenes with that in their name
 //! (and the Settings window's pictures): seconds, for looking at one thing.
 //!
@@ -2157,7 +2160,13 @@ impl SelfTest {
                         if section == ai {
                             app.st.settings.set_addon(poni_core::addons::AI_USAGE.id, true);
                         }
+                        // Appearance with Glass picked, so its colour's panel is in the picture.
+                        let looks = (app.st.settings.theme, app.st.settings.glass_color.clone());
+                        if section == crate::settings_window::Section::Appearance {
+                            (app.st.settings.theme, app.st.settings.glass_color) = (Theme::Glass, poni_core::look::GLASS_COLORS[0].1.into());
+                        }
                         let (w, h, px) = app.selftest_settings_shot(section, light);
+                        (app.st.settings.theme, app.st.settings.glass_color) = looks;
                         app.st.settings.set_addon(poni_core::addons::AI_USAGE.id, was);
                         let name = format!("settings-window-{}{}", section.key(), if light { "-light" } else { "" });
                         let sized = w > 0 && h > 0 && px.len() == (w as usize) * (h as usize) * 4;
@@ -2250,6 +2259,11 @@ impl SelfTest {
                         self.phase = Phase::Window { k: k + 1 };
                     }
                     None => {
+                        // Lilac clicked, cyan where the strip was let go, the
+                        // same while a code is half typed, then the code.
+                        let seen = app.selftest_glass_color();
+                        let cyan = poni_core::look::to_hex(poni_core::look::from_hsl(0.5, 0.89, 0.894));
+                        self.checks.push(check("glass-colour-panel", seen == ["#D6CCFC", cyan.as_str(), cyan.as_str(), "#FFB3A7"], format!("{seen:?}")));
                         app.selftest_close_settings();
                         self.phase = self.after_window(now);
                     }
@@ -2516,6 +2530,13 @@ impl SelfTest {
                 Theme::Diorama => poni_core::look::DIORAMA_ACCENT,
                 _ => palette::BLUE,
             };
+        }
+        // Glass in a colour (PONI_SELFTEST_GLASS_COLOR=#D6CCFC), clear otherwise.
+        if self.theme == Theme::Glass {
+            st.settings.glass_color = std::env::var("PONI_SELFTEST_GLASS_COLOR").unwrap_or_default();
+            if let Some(t) = poni_core::look::glass_tint(&st.settings.glass_color) {
+                st.accent = t.accent;
+            }
         }
         // Diorama's glass ball rests where the time has it in every picture:
         // it would roll in as the theme is picked, and across if the sun
@@ -3060,7 +3081,7 @@ impl SelfTest {
                 ));
             }
 
-            let look = if self.glass.is_some() { app.selftest_glass_state().2 } else { crate::pill::look(&app.st, false) };
+            let look = if self.glass.is_some() { app.selftest_glass_state().2 } else { *crate::pill::look(&app.st, false) };
             // Glass: away from the bright rim, which isn't content.
             let area = if self.glass.is_some() { Rect::new(body.x + 10.0, body.y, (body.w - 20.0).max(1.0), (body.h - 10.0).max(1.0)) } else { body };
             let lit = frame.content_pixels(area, scale, rgb8(look.ground));
@@ -3165,9 +3186,10 @@ impl SelfTest {
             checks.push(check("recording-hidden-from-capture", hidden == can || (wine && !hidden), format!("display affinity: {}, Windows build {build:?}", if hidden { "left out of capture" } else { "in capture" })));
         }
         if scene.downloader() {
-            // The Downloads tab shows once the Downloader is on, not while it's off.
+            // The Downloads tab shows once the Downloader's tools are in place,
+            // not while it's off, downloading, waiting or failed.
             let shown = pages::tabs(&app.st).contains(&PageKind::Downloads);
-            let want = scene != Scene::AddonsDownloader;
+            let want = !matches!(scene, Scene::AddonsDownloader | Scene::AddonsDownloading | Scene::AddonsOffline | Scene::AddonsFailed);
             checks.push(check("downloads-tab", shown == want, format!("Downloads tab shown: {shown}, want {want}")));
         }
 
@@ -3249,7 +3271,9 @@ impl SelfTest {
                     Some(f) => {
                         let n = frame.changed_in(&f, body, scale, 4);
                         let share = n as f32 / area;
-                        checks.push(check("glass-shows-backdrop", share >= 0.2, format!("{:.0} % of the island differs from smoked glass", share * 100.0)));
+                        // Glass in a colour is mostly that colour, as smoked glass is.
+                        let least = if app.st.settings.glass_color.is_empty() { 0.2 } else { 0.1 };
+                        checks.push(check("glass-shows-backdrop", share >= least, format!("{:.0} % of the island differs from smoked glass", share * 100.0)));
                     }
                     None => checks.push(check("glass-shows-backdrop", false, "the frame changed size between captures")),
                 }

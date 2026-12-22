@@ -120,6 +120,9 @@ pub struct Settings {
     #[serde(default = "version_zero")]
     pub settings_version: u32,
     pub theme: Theme,
+    /// The Glass theme's colour as `#D6CCFC`; empty = clear glass. Anything
+    /// else reads as clear ([`crate::look::glass_tint`]).
+    pub glass_color: String,
     pub idle_style: IdleStyle,
     /// The Clock idle look's face (every theme but Diorama).
     pub clock_face: ClockFace,
@@ -256,6 +259,7 @@ impl Default for Settings {
         Self {
             settings_version: SETTINGS_VERSION,
             theme: Theme::Glass,
+            glass_color: String::new(),
             idle_style: IdleStyle::Clock,
             clock_face: ClockFace::default(),
             use_24h: true,

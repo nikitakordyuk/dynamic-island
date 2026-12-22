@@ -759,7 +759,7 @@ pub struct Gfx {
     embedded: Option<IDWriteFontCollection>,
     embedded_tried: bool,
     /// How content is painted (the theme).
-    look: &'static Look,
+    look: Look,
     formats: HashMap<(u32, Weight, bool), IDWriteTextFormat>,
     /// Text layouts with the frame they were last used in.
     layouts: HashMap<LayoutKey, (IDWriteTextLayout, u64)>,
@@ -918,7 +918,7 @@ impl Gfx {
                 family,
                 embedded: None,
                 embedded_tried: false,
-                look: &look::CLASSIC,
+                look: look::CLASSIC,
                 formats: HashMap::new(),
                 layouts: HashMap::new(),
                 bitmaps: HashMap::new(),
@@ -973,8 +973,8 @@ impl Gfx {
 
     /// Paint with `look` from the next frame on. A new font throws away the
     /// cached text formats and layouts.
-    pub fn set_look(&mut self, look: &'static Look) {
-        if std::ptr::eq(self.look, look) {
+    pub fn set_look(&mut self, look: Look) {
+        if self.look == look {
             return;
         }
         self.look = look;
@@ -1173,7 +1173,7 @@ impl Gfx {
     }
 
     /// The look content is painted in now.
-    pub fn look(&self) -> &'static Look {
+    pub fn look(&self) -> Look {
         self.look
     }
 
@@ -1695,7 +1695,7 @@ impl<'a> Canvas<'a> {
     }
 
     /// The theme's look (how the canvas paints the colours it is given).
-    pub fn look(&self) -> &'static Look {
+    pub fn look(&self) -> Look {
         self.g.look
     }
 
@@ -1703,7 +1703,7 @@ impl<'a> Canvas<'a> {
     /// own face).
     pub fn unthemed<R>(&mut self, f: impl FnOnce(&mut Canvas<'a>) -> R) -> R {
         let prev = self.g.look;
-        self.g.look = &look::CLASSIC;
+        self.g.look = look::CLASSIC;
         let r = f(self);
         self.g.look = prev;
         r

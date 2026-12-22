@@ -7,8 +7,9 @@
 //   rim     bends the screen copy inward, like a convex lens: the edge
 //           magnifies what's under it (poni_core::glass::rim_offset)
 //   middle  shows the copy frosted (two blur levels, mixed by thickness)
-//   tint    deepens toward black (dark glass) or white (light glass) only as
-//           far as legible text needs (chosen on the CPU)
+//   tint    deepens toward black (dark glass) or white (light glass), or
+//           the person's colour, as far as legible text needs (chosen on
+//           the CPU)
 //   light   runs along the rim, brightest where the edge faces the light
 //   shadow  falls under the island, deeper over busy backdrops
 // Without a screen copy the body is the look's ground ("smoked glass"),
@@ -32,6 +33,8 @@ cbuffer Glass : register(b0)
     float4 copy;      // copy width, height (px), saturation, dispersion
     float4 probe;     // first probe pixel x, 1 = draw the probe, lens strength, smoked glass opacity
     float4 origin;    // xy: where the copy's top-left is, in this window's pixels
+    float4 toneDark;  // rgb: what the dark glass deepens toward (black, or its colour)
+    float4 toneLight; // rgb: what the light glass deepens toward (near white, or its colour)
 };
 
 struct VsOut
@@ -127,8 +130,8 @@ float4 ps_main(VsOut i) : SV_Target
         float l = dot(mat, float3(0.2126, 0.7152, 0.0722));
         mat = saturate(l + (mat - l) * copy.z);
         mat = saturate(mat * (1.0 + 0.10 * w));
-        float3 dark = mat * (1.0 - tintDark.a);
-        float3 lite = lerp(mat, float3(0.985, 0.985, 0.985), tintLight.a);
+        float3 dark = lerp(mat, toneDark.rgb, tintDark.a);
+        float3 lite = lerp(mat, toneLight.rgb, tintLight.a);
         col = lerp(dark, lite, mixL);
     }
     else

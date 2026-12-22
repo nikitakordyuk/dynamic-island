@@ -178,7 +178,7 @@ impl SettingsWindow {
             return Painted::default();
         }
         let light = self.light;
-        self.gfx.set_look(poni_core::look::glass(light));
+        self.gfx.set_look(*poni_core::look::glass(light));
         let full = RECT { left: 0, top: 0, right: w, bottom: h };
         if capture {
             self.gfx.request_capture(full);

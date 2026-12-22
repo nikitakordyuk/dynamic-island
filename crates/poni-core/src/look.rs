@@ -40,7 +40,7 @@ pub struct Swap {
     pub text: Color,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Look {
     /// The island's fill: what Classic paints black.
     pub ground: Color,
@@ -62,6 +62,8 @@ pub struct Look {
     /// floating body is drawn as that frame with the ground as its pane.
     pub frame: Option<Frame>,
     swaps: &'static [Swap],
+    /// One more swap, made while the app runs: a coloured glass's accent.
+    own: Option<Swap>,
 }
 
 /// The raised frame the Diorama theme sets its island's ground in: the
@@ -112,6 +114,7 @@ pub const CLASSIC: Look = Look {
     material: Material::Solid,
     shape: Shape::Notch,
     frame: None,
+    own: None,
     swaps: &[],
 };
 
@@ -129,6 +132,7 @@ pub const GLASS_DARK: Look = Look {
     material: Material::Glass,
     shape: Shape::Notch,
     frame: None,
+    own: None,
     swaps: &[],
 };
 
@@ -144,6 +148,7 @@ pub const GLASS_LIGHT: Look = Look {
     material: Material::Glass,
     shape: Shape::Notch,
     frame: None,
+    own: None,
     swaps: &[
         Swap { from: palette::GREEN, fill: Color::hex(0x34C759), text: Color::hex(0x248A3D) },
         Swap { from: palette::ORANGE, fill: Color::hex(0xFF9500), text: Color::hex(0xC93400) },
@@ -169,6 +174,7 @@ pub const PILL: Look = Look {
     material: Material::Solid,
     shape: Shape::Pill,
     frame: None,
+    own: None,
     swaps: &[],
 };
 
@@ -203,6 +209,7 @@ pub const DIORAMA_DAY: Look = Look {
         shade: Color::hex(0x10142E),
         shadow: Color::black(1.0),
     }),
+    own: None,
     swaps: &[
         Swap { from: DIORAMA_ACCENT, fill: DIORAMA_ACCENT, text: Color::hex(0x3B4274) },
         Swap { from: palette::GREEN, fill: Color::hex(0x6F9048), text: Color::hex(0x4A6A30) },
@@ -241,6 +248,7 @@ pub const DIORAMA_NIGHT: Look = Look {
         // (warm) shadow.
         shadow: Color::hex(0xA37A29),
     }),
+    own: None,
     swaps: &[
         Swap { from: DIORAMA_ACCENT, fill: WINDOW_GLOW, text: WINDOW_LIGHT },
         Swap { from: WINDOW_GLOW, fill: WINDOW_GLOW, text: WINDOW_LIGHT },
@@ -294,6 +302,108 @@ pub fn glass(light: bool) -> &'static Look {
     }
 }
 
+/// The Glass theme in a colour of the person's own (`Settings::glass_color`):
+/// everything the glass needs, made from the one colour picked. The glass
+/// still turns light or dark with what's behind it, in two tones of the hue.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GlassTint {
+    /// What the light and the dark glass deepen toward.
+    pub light: Color,
+    pub dark: Color,
+    /// The theme's accent, for fills under white, on either glass.
+    pub accent: Color,
+    /// The accent as text on the light glass (on the dark one it's `light`).
+    pub accent_text: Color,
+}
+
+/// The colours offered for the glass, by name. The first is lilac.
+pub const GLASS_COLORS: [(&str, &str); 7] = [
+    ("Lilac", "#D6CCFC"),
+    ("Rose", "#FBCFE0"),
+    ("Peach", "#FCD9C4"),
+    ("Lemon", "#F6EDB8"),
+    ("Mint", "#C6F0DA"),
+    ("Sky", "#C6E2FC"),
+    ("Silver", "#CDD3DE"),
+];
+
+/// A colour written as `#D6CCFC` or `D6CCFC`.
+pub fn parse_hex(code: &str) -> Option<Color> {
+    let digits = code.trim().trim_start_matches('#');
+    if digits.len() != 6 || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    u32::from_str_radix(digits, 16).ok().map(Color::hex)
+}
+
+/// `c` as `#D6CCFC`.
+pub fn to_hex(c: Color) -> String {
+    let v = |x: f32| (x.clamp(0.0, 1.0) * 255.0).round() as u8;
+    format!("#{:02X}{:02X}{:02X}", v(c.r), v(c.g), v(c.b))
+}
+
+/// Hue, saturation and lightness, each 0..=1.
+pub fn to_hsl(c: Color) -> (f32, f32, f32) {
+    let (max, min) = (c.r.max(c.g).max(c.b), c.r.min(c.g).min(c.b));
+    let (l, d) = ((max + min) / 2.0, max - min);
+    if d <= 1e-6 {
+        return (0.0, 0.0, l);
+    }
+    let s = d / (1.0 - (2.0 * l - 1.0).abs()).max(1e-6);
+    let h = if max == c.r {
+        ((c.g - c.b) / d).rem_euclid(6.0)
+    } else if max == c.g {
+        (c.b - c.r) / d + 2.0
+    } else {
+        (c.r - c.g) / d + 4.0
+    };
+    (h / 6.0, s.min(1.0), l)
+}
+
+pub fn from_hsl(h: f32, s: f32, l: f32) -> Color {
+    let a = s * l.min(1.0 - l);
+    let f = |n: f32| {
+        let k = (n + h.rem_euclid(1.0) * 12.0).rem_euclid(12.0);
+        l - a * (k - 3.0).min(9.0 - k).clamp(-1.0, 1.0)
+    };
+    Color::rgba(f(0.0), f(8.0), f(4.0), 1.0)
+}
+
+/// The glass in the colour `code`; `None` for clear glass (no colour, or
+/// not one).
+pub fn glass_tint(code: &str) -> Option<GlassTint> {
+    use crate::glass::contrast;
+    let picked = parse_hex(code)?;
+    let (h, s, l) = to_hsl(picked);
+    let rgb = |c: Color| [c.r, c.g, c.b];
+    // A pastel stays exactly as picked; a deeper colour is lifted, so dark
+    // text reads on it.
+    let light = if l >= 0.80 { picked } else { from_hsl(h, s, 0.86) };
+    let dark = from_hsl(h, s * 0.42, 0.18);
+    // As light as it can be with white on it (3.6:1), and dark enough as
+    // text on its own light glass (4.5:1).
+    let deepen = |s: f32, on: [f32; 3], ratio: f32| {
+        let mut l = 0.72;
+        while l > 0.10 && contrast(rgb(from_hsl(h, s, l)), on) < ratio {
+            l -= 0.01;
+        }
+        from_hsl(h, s, l)
+    };
+    Some(GlassTint { light, dark, accent: deepen(s * 0.65, [1.0; 3], 3.6), accent_text: deepen(s * 0.65, rgb(light), 4.6) })
+}
+
+/// The Glass look for a light (`true`) or dark backdrop, in `tint` if any.
+pub fn glass_in(light: bool, tint: Option<&GlassTint>) -> Look {
+    let base = if light { &GLASS_LIGHT } else { &GLASS_DARK };
+    let mut look = Look { ..*base };
+    if let Some(t) = tint {
+        look.ground = if light { t.light } else { t.dark };
+        look.accent = Some(t.accent);
+        look.own = Some(Swap { from: t.accent, fill: t.accent, text: if light { t.accent_text } else { t.light } });
+    }
+    look
+}
+
 impl Look {
     /// The colour to paint for a shape the page asked to fill or stroke in `c`.
     pub fn paint(&self, c: Color) -> Color {
@@ -317,7 +427,7 @@ impl Look {
             };
             return base.with_alpha(c.a);
         }
-        match self.swaps.iter().find(|s| same_rgb(s.from, c)) {
+        match self.own.iter().chain(self.swaps).find(|s| same_rgb(s.from, c)) {
             Some(s) => (if text { s.text } else { s.fill }).with_alpha(c.a),
             None => c,
         }
@@ -331,6 +441,42 @@ fn same_rgb(a: Color, b: Color) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_glass_colour_reads_on_both_glasses() {
+        use crate::glass::contrast;
+        let rgb = |c: Color| [c.r, c.g, c.b];
+        assert_eq!(glass_tint("#D6CCFC").unwrap().light, Color::hex(0xD6CCFC), "lilac as picked");
+        assert_eq!(glass_tint(""), None);
+        assert_eq!(glass_tint("#12345"), None);
+        assert_eq!(glass_tint("#€€"), None);
+        let hues = (0..36).map(|i| to_hex(from_hsl(i as f32 / 36.0, 0.89, 0.894)));
+        let odd = ["#000000", "#FFFFFF", "#FF0000", "#0000ff", "00FF00", "#808080"].map(String::from);
+        for code in GLASS_COLORS.iter().map(|c| c.1.to_string()).chain(hues).chain(odd) {
+            let t = glass_tint(&code).unwrap();
+            assert!(contrast(rgb(t.light), rgb(GLASS_LIGHT.ink)) >= 7.0, "{code}: dark text on the light glass");
+            assert!(contrast(rgb(t.dark), [1.0; 3]) >= 7.0, "{code}: white text on the dark glass");
+            assert!(contrast(rgb(t.accent), [1.0; 3]) >= 3.5, "{code}: white on the accent");
+            assert!(contrast(rgb(t.accent_text), rgb(t.light)) >= 4.5, "{code}: accent text");
+            let (day, night) = (glass_in(true, Some(&t)), glass_in(false, Some(&t)));
+            assert_eq!((day.ground, night.ground), (t.light, t.dark));
+            if t.accent.r != t.accent.g {
+                assert_eq!((day.paint_text(t.accent), night.paint_text(t.accent)), (t.accent_text, t.light), "{code}");
+            }
+        }
+        assert_eq!(glass_in(true, None), GLASS_LIGHT);
+        assert_eq!(glass_in(false, None), GLASS_DARK);
+    }
+
+    #[test]
+    fn hex_and_hsl_come_back_the_same() {
+        for (_, code) in GLASS_COLORS {
+            let c = parse_hex(code).unwrap();
+            assert_eq!(to_hex(c), code);
+            let (h, s, l) = to_hsl(c);
+            assert_eq!(to_hex(from_hsl(h, s, l)), code);
+        }
+    }
 
     #[test]
     fn classic_paints_what_it_is_given() {
