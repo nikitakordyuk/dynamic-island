@@ -52,7 +52,7 @@ pub enum MonitorChoice {
 }
 
 /// Bumped when defaults change in a way existing files should pick up.
-pub const SETTINGS_VERSION: u32 = 5;
+pub const SETTINGS_VERSION: u32 = 6;
 
 fn version_zero() -> u32 {
     0
@@ -202,7 +202,7 @@ impl Default for Settings {
             idle_style: IdleStyle::Clock,
             use_24h: true,
             hover_delay_ms: 220,
-            collapse_delay_ms: 0,
+            collapse_delay_ms: 1000,
             expanded_width: 620.0,
             hide_in_fullscreen: true,
             step_aside: false,
@@ -312,6 +312,11 @@ impl Settings {
         // doesn't know do.
         if self.settings_version < 5 && self.addons.get("notifications") == Some(&false) && !self.hidden_tabs.iter().any(|k| k == "notifications") {
             self.hidden_tabs.push("notifications".into());
+        }
+        // v6 (this fork): the island waits a second before it closes, so a
+        // pointer that slips off it doesn't close it at once ("Closes: Long").
+        if self.settings_version < 6 && self.collapse_delay_ms == 0 {
+            self.collapse_delay_ms = 1000;
         }
         self.settings_version = self.settings_version.max(SETTINGS_VERSION);
         // Step aside is no longer offered: the island stays over maximized windows.
@@ -480,15 +485,21 @@ mod tests {
     fn migrates_old_collapse_grace_once() {
         // Files from 0.1.7 and earlier hold the old 380 ms grace.
         let s = serde_json::from_str::<Settings>(r#"{"settings_version":2,"collapse_delay_ms":380}"#).unwrap().sanitized();
-        assert_eq!((s.collapse_delay_ms, s.settings_version), (0, SETTINGS_VERSION));
+        // (then v6 gives every "at once" a second).
+        assert_eq!((s.collapse_delay_ms, s.settings_version), (1000, SETTINGS_VERSION));
         let s = serde_json::from_str::<Settings>(r#"{"collapse_delay_ms":380,"hover_delay_ms":140}"#).unwrap().sanitized();
-        assert_eq!((s.collapse_delay_ms, s.hover_delay_ms), (0, 220));
+        assert_eq!((s.collapse_delay_ms, s.hover_delay_ms), (1000, 220));
         // A grace the user chose is kept, a current file isn't touched, and 0 stays 0.
         let s: Settings = serde_json::from_str(r#"{"settings_version":2,"collapse_delay_ms":600}"#).unwrap();
         assert_eq!(s.sanitized().collapse_delay_ms, 600);
         let s: Settings = serde_json::from_str(r#"{"settings_version":3,"collapse_delay_ms":380}"#).unwrap();
         assert_eq!(s.sanitized().collapse_delay_ms, 380);
-        assert_eq!(Settings::default().sanitized().collapse_delay_ms, 0);
+        assert_eq!(Settings::default().sanitized().collapse_delay_ms, 1000);
+        // "At once" chosen in this version stays.
+        let s: Settings = serde_json::from_str(r#"{"settings_version":6,"collapse_delay_ms":0}"#).unwrap();
+        assert_eq!(s.sanitized().collapse_delay_ms, 0);
+        let s: Settings = serde_json::from_str(r#"{"settings_version":5,"collapse_delay_ms":0}"#).unwrap();
+        assert_eq!(s.sanitized().collapse_delay_ms, 1000);
         // A file from a newer Poni keeps its version.
         let s: Settings = serde_json::from_str(r#"{"settings_version":9}"#).unwrap();
         assert_eq!(s.sanitized().settings_version, 9);

@@ -1645,7 +1645,7 @@ mod tests {
             Some(Ctl::Choice(_, sel)) => sel,
             _ => None,
         };
-        assert_eq!((pick(&st, Key::HoverDelay), pick(&st, Key::CloseDelay)), (Some(1), Some(0)));
+        assert_eq!((pick(&st, Key::HoverDelay), pick(&st, Key::CloseDelay)), (Some(1), Some(2)), "the island waits a second (Long) by default");
         st.settings.hover_delay_ms = 2000;
         assert_eq!(pick(&st, Key::HoverDelay), Some(2));
         apply(&mut st, Key::HoverDelay, Act::Pick(0));
