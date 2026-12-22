@@ -8,13 +8,18 @@
 //!   to the first connected device of the order; a restart of the island
 //!   leaves the sound where it is.
 //! - When the default disconnects, too, whatever Windows picked instead.
-//! - When Windows makes a device outside the order the default by itself as
-//!   it connects (a Bluetooth speaker), the previous default comes back,
-//!   unless a sound settings window is in front ([`sound_settings_in_front`]):
+//! - When Windows makes a device the default by itself as it connects (a
+//!   Bluetooth speaker), and it is outside the order or lower in it than the
+//!   previous default, the previous one comes back, unless a sound settings
+//!   window is in front ([`is_sound_settings`]):
 //!   picking a Bluetooth speaker there connects it first, and that is the
 //!   person's pick.
 //! - A device picked by hand stays; if it goes away and comes back within
 //!   [`HOLD`], it gets the sound back.
+//!
+//! Each report that changed something is one line in the log ([`describe`]):
+//! what came and went, the default, the window in front, and what the rule did
+//! and why.
 
 use crate::services::audio::Output;
 use poni_core::settings::AutoOutput;
@@ -83,6 +88,8 @@ pub struct AutoWatch {
     held: Option<Held>,
     /// The rule's switches within [`GUARD_WINDOW`].
     switches: Vec<Instant>,
+    /// Why the last report ended as it did, for the log.
+    why: &'static str,
 }
 
 impl AutoWatch {
@@ -95,6 +102,11 @@ impl AutoWatch {
     /// page's list) or by this rule.
     pub fn expect(&mut self, id: &str, manual: bool, now: Instant) {
         self.expect = Some((id.to_string(), manual, now));
+    }
+
+    /// Why the last [`update`](Self::update) switched or didn't, for the log.
+    pub fn why(&self) -> &'static str {
+        self.why
     }
 
     /// Take a device report; returns the device to make the default, if any.
@@ -142,7 +154,7 @@ impl AutoWatch {
         }
 
         let last_default = self.default.take();
-        let decision = self.decide(
+        let (decision, why) = self.decide(
             &ids,
             list,
             default,
@@ -159,13 +171,12 @@ impl AutoWatch {
         self.default = default.map(str::to_string).or(last_default);
         self.started = true;
 
+        self.why = if order.is_empty() { "the order is empty: the rule is off" } else { why };
         let target = decision.filter(|_| !order.is_empty())?;
         self.switches
             .retain(|t| now.saturating_duration_since(*t) <= GUARD_WINDOW);
         if self.switches.len() >= GUARD_MAX {
-            crate::pwarn!(
-                "audio: automatic output switched {GUARD_MAX} times in {GUARD_WINDOW:?}; skipping"
-            );
+            self.why = "too many switches within 10 s: skipped";
             return None;
         }
         self.switches.push(now);
@@ -183,7 +194,7 @@ impl AutoWatch {
         first_report: bool,
         held_back: bool,
         settings_in_front: bool,
-    ) -> Option<String> {
+    ) -> (Option<String>, &'static str) {
         let resolved: Vec<String> = matches(order, list).into_iter().flatten().collect();
         let first = resolved.first().map(String::as_str);
         let want =
@@ -192,67 +203,127 @@ impl AutoWatch {
         if first_report {
             // A restart of the island (an update, a crash) keeps the sound
             // where the person left it.
-            return if self.at_sign_in { want(first) } else { None };
+            return if self.at_sign_in {
+                (want(first), "sign-in: the order's first connected device")
+            } else {
+                (None, "the island restarted: the sound stays")
+            };
         }
         if held_back {
-            return want(self.held.as_ref().map(|h| h.id.as_str()));
+            return (want(self.held.as_ref().map(|h| h.id.as_str())), "the device picked by hand is back");
         }
         // The output in use went away: the order's first, whatever Windows picked.
         if last_default.is_some_and(|l| !ids.iter().any(|i| i == l)) {
-            return want(first);
+            return (want(first), "the output in use went away: the order's first connected device");
         }
         if default == last_default {
-            return None;
+            return (None, "the default didn't change");
         }
-        let d = default?;
+        let Some(d) = default else { return (None, "no default output") };
         if let Some((e, manual, _)) = &self.expect {
             if e == d {
-                if *manual {
+                let why = if *manual {
                     self.held = Some(Held {
                         id: d.to_string(),
                         gone_since: None,
                     });
-                }
+                    "picked in the island"
+                } else {
+                    "the island's own switch"
+                };
                 self.expect = None;
-                return None;
+                return (None, why);
             }
         }
         if self.held.as_ref().is_some_and(|h| h.id == d) {
-            return None;
+            return (None, "the device picked by hand");
         }
         let arrived = self.arrived.iter().any(|(a, _)| a == d);
-        let in_order = resolved.iter().any(|r| r == d);
-        if arrived && !in_order && !settings_in_front {
-            // Windows grabbed a device outside the order as it connected.
-            let back = last_default.filter(|l| ids.iter().any(|i| i == l));
-            return want(back.or(first));
-        }
         if !arrived || settings_in_front {
             // Changed in Windows' settings: the person's pick.
             self.held = Some(Held {
                 id: d.to_string(),
                 gone_since: None,
             });
+            return (
+                None,
+                if arrived {
+                    "it just connected, with sound settings in front: taken as a pick by hand"
+                } else {
+                    "no device just connected: taken as a pick by hand"
+                },
+            );
         }
-        None
+        // Windows moved the sound to a device as it connected. The last
+        // default is still connected here (or there was none).
+        let place = |id: &str| resolved.iter().position(|r| r == id);
+        match (place(d), last_default.and_then(place)) {
+            (None, _) => (
+                want(last_default.or(first)),
+                "Windows moved it to a device outside the order as it connected",
+            ),
+            (Some(new), Some(old)) if new > old => (
+                want(last_default),
+                "Windows moved it to a device lower in the order as it connected",
+            ),
+            _ => (None, "Windows moved it to a device of the order as it connected: kept"),
+        }
     }
 }
 
-/// Whether the window in front is where people pick the sound output:
-/// Windows Settings, the taskbar's quick settings, the old Sound control
-/// panel or the volume mixer (or the island itself).
-pub fn sound_settings_in_front() -> bool {
-    foreground_exe().is_some_and(|exe| is_sound_settings(&exe))
+/// A device for the log: name, device and its place in the order
+/// ("Speakers (JBL Flip 7) #4"). `lists`: this report's devices, then the
+/// last one's, for a device that just went.
+fn label(id: &str, lists: [&[Output]; 2], order: &[AutoOutput]) -> String {
+    for list in lists {
+        if let Some(o) = list.iter().find(|o| o.id == id) {
+            let place = matches(order, list).iter().position(|m| m.as_deref() == Some(id));
+            let place = place.map(|i| format!(" #{}", i + 1)).unwrap_or_default();
+            return format!("{} ({}){place}", o.name, o.device);
+        }
+    }
+    id.to_string()
 }
 
-fn is_sound_settings(exe: &str) -> bool {
+/// The order for the log: "1 Headphones (PRO X3 LIGHTSPEED), 2 ...".
+pub fn describe_order(order: &[AutoOutput]) -> String {
+    if order.is_empty() {
+        return "empty".into();
+    }
+    let names: Vec<String> = order.iter().enumerate().map(|(i, e)| format!("{} {} ({})", i + 1, e.name, e.device)).collect();
+    names.join(", ")
+}
+
+/// The log line for a report against the one before it (`old`, its devices
+/// and default): what came, what went and the default; `None` when nothing
+/// changed. A number is the device's place in the order at that moment.
+pub fn describe(old: (&[Output], Option<&str>), new: (&[Output], Option<&str>), order: &[AutoOutput]) -> Option<String> {
+    let name = |id: &str| label(id, [new.0, old.0], order);
+    let mut parts: Vec<String> = Vec::new();
+    for o in new.0.iter().filter(|o| !old.0.iter().any(|p| p.id == o.id)) {
+        parts.push(format!("+ {}", name(&o.id)));
+    }
+    for o in old.0.iter().filter(|o| !new.0.iter().any(|p| p.id == o.id)) {
+        parts.push(format!("- {}", name(&o.id)));
+    }
+    if old.1 != new.1 {
+        let or_none = |id: Option<&str>| id.map_or("none".to_string(), name);
+        parts.push(format!("default {} -> {}", or_none(old.1), or_none(new.1)));
+    }
+    (!parts.is_empty()).then(|| parts.join("; "))
+}
+
+/// Whether the program in front is where people pick the sound output:
+/// Windows Settings, the taskbar's quick settings, the old Sound control
+/// panel or the volume mixer (or the island itself).
+pub fn is_sound_settings(exe: &str) -> bool {
     const HOSTS: [&str; 8] = ["systemsettings.exe", "applicationframehost.exe", "shellexperiencehost.exe", "shellhost.exe", "rundll32.exe", "sndvol.exe", "eartrumpet.exe", "dynamic-island.exe"];
     let name = exe.rsplit(['\\', '/']).next().unwrap_or(exe).to_ascii_lowercase();
     HOSTS.contains(&name.as_str())
 }
 
 /// The path of the foreground window's program.
-fn foreground_exe() -> Option<String> {
+pub fn foreground_exe() -> Option<String> {
     use windows::core::PWSTR;
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
@@ -348,6 +419,71 @@ mod tests {
         assert!(is_sound_settings("ShellHost.exe"));
         assert!(!is_sound_settings(r"C:\Windows\explorer.exe"));
         assert!(!is_sound_settings("chrome.exe"));
+    }
+
+    /// The person's order on 2026-12-22, with the speaker as the last resort.
+    fn with_speaker_last() -> T {
+        let mut t = T::new();
+        let o = out(JBL);
+        t.order.push(AutoOutput { id: o.id, name: o.name, device: o.device });
+        t
+    }
+
+    #[test]
+    fn a_device_lower_in_the_order_doesnt_take_the_sound_as_it_connects() {
+        let mut t = with_speaker_last();
+        t.report(&[HP, RT, DELL], HP);
+        assert_eq!(t.at(60).report(&[HP, RT, DELL, JBL], JBL), some(HP));
+        assert_eq!(t.report(&[HP, RT, DELL, JBL], HP), None);
+        // In two reports, and from another device of the order.
+        let mut t = with_speaker_last();
+        t.report(&[RT, DELL], RT);
+        assert_eq!(t.at(60).report(&[RT, DELL, JBL], RT), None);
+        assert_eq!(t.report(&[RT, DELL, JBL], JBL), some(RT));
+    }
+
+    #[test]
+    fn a_speaker_last_in_the_order_still_plays_when_picked_or_alone() {
+        // Picked by hand once connected.
+        let mut t = with_speaker_last();
+        t.report(&[HP, RT, JBL], HP);
+        t.at(60).pick(JBL);
+        assert_eq!(t.report(&[HP, RT, JBL], JBL), None);
+        // Off and on within the hold: it gets the sound back.
+        t.at(60).report(&[HP, RT], HP);
+        assert_eq!(t.at(60).report(&[HP, RT, JBL], JBL), None);
+        // The last resort: nothing else is connected.
+        let mut t = with_speaker_last();
+        t.report(&[HP, JBL], HP);
+        assert_eq!(t.at(60).report(&[JBL], ""), some(JBL));
+    }
+
+    #[test]
+    fn a_device_higher_in_the_order_may_take_the_sound_as_it_connects() {
+        let mut t = with_speaker_last();
+        t.report(&[JBL], JBL);
+        assert_eq!(t.at(60).report(&[RT, JBL], RT), None);
+        assert_eq!(t.at(60).report(&[HP, RT, JBL], HP), None);
+    }
+
+    #[test]
+    fn the_log_line_says_what_changed_and_why() {
+        let mut t = with_speaker_last();
+        t.report(&[HP, RT], HP);
+        t.at(60).report(&[HP, RT, JBL], JBL);
+        assert_eq!(t.w.why(), "Windows moved it to a device lower in the order as it connected");
+        let (before, after) = (list(&[HP, RT]), list(&[HP, RT, JBL]));
+        assert_eq!(
+            describe((&before, Some(HP)), (&after, Some(JBL)), &t.order).as_deref(),
+            Some("+ Speakers (JBL Flip 7) #4; default Headphones (PRO X3 LIGHTSPEED) #1 -> Speakers (JBL Flip 7) #4")
+        );
+        // A device that went is still named; one outside the order has no number.
+        assert_eq!(
+            describe((&after, Some(JBL)), (&before, None), &order()).as_deref(),
+            Some("- Speakers (JBL Flip 7); default Speakers (JBL Flip 7) -> none")
+        );
+        assert_eq!(describe((&after, Some(HP)), (&after, Some(HP)), &t.order), None);
+        assert_eq!(describe_order(&[]), "empty");
     }
 
     impl T {

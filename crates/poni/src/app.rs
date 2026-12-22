@@ -745,6 +745,11 @@ impl App {
         self.st.power = services::power::query();
         services::power::register(self.helper);
         if !fake {
+            pinfo!(
+                "sound: automatic order {}; started by Windows at sign-in: {}",
+                services::auto_output::describe_order(&self.st.settings.auto_outputs),
+                self.auto_output.at_sign_in
+            );
             self.services = Some(Services::start(&self.sink, self.hwnd, self.helper, &self.st.settings));
             self.sync_top_watch();
             // Start with Windows on: its Run value names this exe and the
@@ -1972,6 +1977,9 @@ impl App {
         // Show over games and Hide in full-screen apps follow each other.
         self.st.settings.pair_game_stats(before);
         let now = &self.st.settings;
+        if before.auto_outputs != now.auto_outputs {
+            pinfo!("sound: automatic order is now {}", services::auto_output::describe_order(&now.auto_outputs));
+        }
         if before.theme != now.theme {
             self.st.accent = theme_accent(now.theme);
         }
@@ -2233,13 +2241,26 @@ impl App {
             }
             AppEvent::Outputs { list, default } => {
                 let now = std::time::Instant::now();
-                let in_front = services::auto_output::sound_settings_in_front();
-                let switch = self.auto_output.update(&list, default.as_deref(), &self.st.settings.auto_outputs, now, in_front);
+                use services::auto_output as auto;
+                let front = auto::foreground_exe().unwrap_or_default();
+                let in_front = auto::is_sound_settings(&front);
+                let order = &self.st.settings.auto_outputs;
+                let switch = self.auto_output.update(&list, default.as_deref(), order, now, in_front);
+                // One line per change, with the rule's reason: what to read
+                // when the sound went somewhere unexpected.
+                let changed = auto::describe((&self.st.outputs, self.st.output_default.as_deref()), (&list, default.as_deref()), order);
+                if changed.is_some() || switch.is_some() {
+                    let action = match &switch {
+                        Some(id) => format!("switching to {}", list.iter().find(|o| &o.id == id).map_or(id.clone(), |o| format!("{} ({})", o.name, o.device))),
+                        None => "no switch".into(),
+                    };
+                    let program = front.rsplit('\\').next().unwrap_or_default();
+                    pinfo!("sound: {}; in front: {program}; rule: {action} ({})", changed.unwrap_or_default(), self.auto_output.why());
+                }
                 self.st.outputs = list;
                 self.st.output_default = default;
                 // The self-test's fake order must never move the PC's sound.
                 if let Some(id) = switch.filter(|_| !self.in_selftest) {
-                    pinfo!("audio: automatic output switch");
                     self.auto_output.expect(&id, false, now);
                     if let Some(s) = self.services.as_ref() {
                         s.set_output(id);
@@ -3940,6 +3961,9 @@ impl App {
                 Command::Play(s) => services::sound::play(s),
                 Command::OpenUrl(u) => shell::open(&u),
                 Command::SetOutput(id) => {
+                    if let Some(o) = self.st.outputs.iter().find(|o| o.id == id) {
+                        pinfo!("sound: picked in the island: {} ({})", o.name, o.device);
+                    }
                     self.auto_output.expect(&id, true, std::time::Instant::now());
                     if let Some(s) = self.services.as_ref() {
                         s.set_output(id);

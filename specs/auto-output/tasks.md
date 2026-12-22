@@ -25,3 +25,9 @@ Status: Done · Last updated: 2026-12-22 · Design: [design.md](design.md)
   value now carries it; the island rewrites the value at start while Start with Windows is on), and R4 is skipped
   while `sound_settings_in_front()`. Tests: `a_restart_leaves_the_sound_where_it_is`,
   `a_speaker_picked_in_sound_settings_as_it_connects_stays`, `sound_settings_hosts`.
+
+- Revision 3 (2026-12-22): the JBL took the sound as it connected at 11:26. It stood 4th in the order, and R4 undid
+  only devices outside it (the likely cause: the log didn't say what the order was then). Fix: R4 also undoes a
+  device lower in the order than the previous default, so the speaker can be the last resort without grabbing the
+  sound; R11 logs every change with the reason. Known gap: `applicationframehost.exe` counts as a sound settings
+  window, and it also hosts other Store apps, so R4 is skipped with one of those in front (now seen in the log).
