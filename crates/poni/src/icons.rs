@@ -76,6 +76,7 @@ pub enum Icon {
     /// The Record page's inputs (system sound is `Volume`).
     Camera,
     Mic,
+    MicOff,
     /// The Notifications tab: a bell.
     Bell,
     /// Another app's message in a notice: a speech bubble.
@@ -264,6 +265,15 @@ pub fn parts(icon: Icon) -> &'static [Part] {
         ],
         Camera => p![s("M4 7h9.5A1.5 1.5 0 0 1 15 8.5v7a1.5 1.5 0 0 1-1.5 1.5H4a1.5 1.5 0 0 1-1.5-1.5v-7A1.5 1.5 0 0 1 4 7z"), s("M15 10.5l5-3v9l-5-3")],
         Mic => p![s("M9 6a3 3 0 0 1 6 0v5a3 3 0 0 1-6 0z"), s("M5.5 11a6.5 6.5 0 0 0 13 0"), s("M12 17.5V21")],
+        // The same microphone, open where the stroke crosses it.
+        MicOff => p![
+            s("M9.3 4.7A3 3 0 0 1 15 6v3.8"),
+            s("M9 8.5V11a3 3 0 0 0 4.6 2.5"),
+            s("M5.5 11a6.5 6.5 0 0 0 10.6 5"),
+            s("M18.5 11a6.5 6.5 0 0 1-0.8 3.1"),
+            s("M12 17.5V21"),
+            s("M4 3.5l16.5 16.5"),
+        ],
         Download => p![s("M12 4v10.5"), s("M7.5 10L12 14.5 16.5 10"), s("M4.5 16v2.5A1.5 1.5 0 0 0 6 20h12a1.5 1.5 0 0 0 1.5-1.5V16")],
         Bell => p![s("M6 11a6 6 0 0 1 12 0v4.2l1.6 2.3H4.4L6 15.2z"), s("M10 20.3a2.2 2.2 0 0 0 4 0")],
         Message => p![s("M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-8l-4.5 3.5V17H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z")],
@@ -376,7 +386,7 @@ mod tests {
         Icon::Sliders, Icon::Open, Icon::Phone, Icon::Eye,
         Icon::Gear,
         Icon::Gauge, Icon::App, Icon::Windows, Icon::Addons, Icon::Stop, Icon::Script, Icon::Record, Icon::Download,
-        Icon::Recorder, Icon::Screen, Icon::AppWindow, Icon::Area, Icon::Camera, Icon::Mic, Icon::Bell, Icon::Message,
+        Icon::Recorder, Icon::Screen, Icon::AppWindow, Icon::Area, Icon::Camera, Icon::Mic, Icon::MicOff, Icon::Bell, Icon::Message,
         Icon::Ai, Icon::OpenAi, Icon::Claude, Icon::OpenCode, Icon::Gemini, Icon::Antigravity, Icon::Cursor, Icon::Copilot, Icon::Kimi, Icon::Zai,
         Icon::MiniMax, Icon::OpenRouter,
     ];

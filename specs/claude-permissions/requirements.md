@@ -49,8 +49,10 @@ the island, without going back to the Claude app or the terminal.
   today, and opening that row SHALL offer the same card again.
 - **R10.** WHEN a request comes while a full-screen app is in front THE SYSTEM SHALL show the card for a few seconds as
   other Claude notices, and leave the request unanswered when it hides.
-- **R11.** Questions with choices (`AskUserQuestion`) and plan approval (`ExitPlanMode`) SHALL NOT get Allow and Deny on
-  the island: they show as "waiting", and a click opens Claude, as today.
+- **R11.** Questions with choices (`AskUserQuestion`), plan approval (`ExitPlanMode`) and requests for access (MCP tools
+  named `request_access` and `request_full_control`, as computer use has) SHALL NOT get Allow and Deny on the island:
+  they show as "waiting", and a click opens Claude. (Access added 2026-12-23: the Claude app asks for it in its own
+  window even after a hook allowed the call, so Allow did nothing the user could see.)
 - **R12.** THE SYSTEM SHALL take a decision's request only from its own hook process and give the answer only to the
   process that asked, so another program's window message can neither show a card nor answer one. What can't be ruled
   out (a program already running as the user) is written down in the design.

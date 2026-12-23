@@ -48,7 +48,7 @@ Nothing else is sent anywhere. Music, volume, Bluetooth battery levels, the date
 
 **Clipboard history, only while its add-on is on.** With Clipboard on, Dynamic Island reads each text or picture you copy and keeps the last 30 in memory, to give them back when you ask. They are never written to disk, to the log or sent anywhere, and are forgotten when the app closes or you switch Clipboard off. A copy its program marks as private (as password managers do) isn't kept. Off, which is how it starts, nothing watches the clipboard.
 
-**Who uses the microphone and the camera, to show the marks.** Dynamic Island asks Windows which programs have a microphone or a camera open and shows their names. It never opens either itself and hears or sees nothing. Nothing about it is saved or sent. Settings > Pop-ups > While in use switches it off.
+**Who uses the microphone and the camera, to show the marks.** Dynamic Island asks Windows which programs have a microphone or a camera open and shows their names. To cross out a muted microphone, it asks a Logitech headset over USB whether its mute button is on; for others it asks Windows, while a program listens, how loud the microphone is, and takes lasting silence for a mute. It opens neither device for this and hears or sees nothing. Nothing about it is saved or sent. Settings > Pop-ups > While in use switches it off.
 
 ## What stays on your PC
 

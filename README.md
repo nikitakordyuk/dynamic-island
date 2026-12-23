@@ -78,7 +78,7 @@ Switch on **Clipboard** in the "+" tab, and its tab lists the last 30 texts and 
 
 ### Microphone and camera
 
-While a program uses a microphone, the island carries an orange mark with a microphone; while one uses a camera, a green one with a camera. Open the island to see which programs. A mark can only show while such a device is connected. Settings > Pop-ups > While in use switches each off.
+While a program uses a microphone, the island carries an orange mark with a microphone; while one uses a camera, a green one with a camera. Open the island to see which programs. A muted microphone is crossed out on grey, with or without a program listening: when it is switched off in Windows, or by the mute button of a Logitech headset that tells of it (tried with the PRO X3 LIGHTSPEED). Other headsets' buttons show only while a program listens. A program's own mute, like the one in Discord, doesn't count. A mark can only show while such a device is connected. Settings > Pop-ups > While in use switches each off.
 
 ### Sound output
 
@@ -108,7 +108,8 @@ runs while no session is active, and nothing is sent anywhere.
 **Advanced settings → Pop-ups → Answer Claude's requests here** (off by default) also lets you allow or deny
 Claude's permission requests on the island: a card shows the whole command, path or address, with **Allow** (this
 once), **Deny**, and **Always…**, which first shows the lasting rule Claude Code offers and where it applies. Claude's
-own prompt stays open, and answers if you don't. This adds one more hook, `dynamic-island.exe --claude-ask`, which
+own prompt stays open, and answers if you don't. When Claude asks for access to your apps or the whole screen, only
+its own window can answer: the island says it waits, and a click brings that window forward. This adds one more hook, `dynamic-island.exe --claude-ask`, which
 runs only while a request waits, five minutes at most.
 
 If you move the exe, start it once: it puts its new

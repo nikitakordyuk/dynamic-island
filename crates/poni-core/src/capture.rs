@@ -7,12 +7,55 @@
 pub struct InUse {
     pub mic: Vec<String>,
     pub cam: Vec<String>,
+    /// The microphone gives nothing: switched off in Windows, or by a button
+    /// of its own while a program listens ([`Silence`]).
+    pub muted: bool,
 }
 
 impl InUse {
-    /// How many marks show: one for each kind of device in use.
+    /// How many marks show: one for each kind of device in use, and the
+    /// microphone's also while it is muted.
     pub fn marks(&self) -> usize {
-        usize::from(!self.mic.is_empty()) + usize::from(!self.cam.is_empty())
+        usize::from(self.mic_mark()) + usize::from(!self.cam.is_empty())
+    }
+
+    pub fn mic_mark(&self) -> bool {
+        self.muted || !self.mic.is_empty()
+    }
+
+    /// The words beside the microphone's mark on the open island.
+    pub fn mic_line(&self) -> String {
+        match (self.muted, self.mic.is_empty()) {
+            (true, true) => "Microphone muted".into(),
+            (true, false) => format!("Muted · {}", line(&self.mic)),
+            _ => line(&self.mic),
+        }
+    }
+}
+
+/// Tells a muted microphone by its level. A headset's own button often tells
+/// Windows nothing, but the signal becomes exact zeros; a live microphone in
+/// a quiet room still gives noise.
+#[derive(Debug, Default)]
+pub struct Silence {
+    heard: bool,
+    since: Option<u64>,
+}
+
+impl Silence {
+    /// Zeros for this long are a mute, not a gap.
+    const MUTE_MS: u64 = 300;
+    /// A microphone just opened gives zeros until it runs.
+    const WAKE_MS: u64 = 1000;
+
+    /// The level now, `ms` on any clock that only goes forward. True: muted.
+    pub fn read(&mut self, peak: f32, ms: u64) -> bool {
+        if peak != 0.0 {
+            *self = Self { heard: true, since: None };
+            return false;
+        }
+        let since = *self.since.get_or_insert(ms);
+        ms.saturating_sub(since) >= if self.heard { Self::MUTE_MS } else { Self::WAKE_MS }
     }
 }
 
@@ -62,6 +105,32 @@ mod tests {
         assert_eq!(u.marks(), 1);
         u.cam = vec!["Chrome".into()];
         assert_eq!(u.marks(), 2);
+    }
+
+    #[test]
+    fn a_muted_microphone_has_its_mark_without_a_program_too() {
+        let mut u = InUse { muted: true, ..Default::default() };
+        assert_eq!((u.marks(), u.mic_line().as_str()), (1, "Microphone muted"));
+        u.mic = vec!["Discord".into()];
+        assert_eq!((u.marks(), u.mic_line().as_str()), (1, "Muted · Discord"));
+        u.muted = false;
+        assert_eq!((u.marks(), u.mic_line().as_str()), (1, "Discord"));
+    }
+
+    #[test]
+    fn only_lasting_exact_silence_is_a_mute() {
+        let mut s = Silence::default();
+        // Just opened: zeros until the microphone runs.
+        assert!(!s.read(0.0, 0) && !s.read(0.0, 900));
+        // The faintest noise is a live microphone.
+        assert!(!s.read(0.000031, 950));
+        // A gap, then a mute, then live again at once.
+        assert!(!s.read(0.0, 1000) && !s.read(0.0, 1200) && !s.read(0.01, 1250));
+        assert!(!s.read(0.0, 1300) && s.read(0.0, 1600) && s.read(0.0, 9000));
+        assert!(!s.read(0.000031, 9100));
+        // Muted before the program began to listen.
+        let mut s = Silence::default();
+        assert!(!s.read(0.0, 0) && s.read(0.0, 1000));
     }
 
     #[test]

@@ -5,6 +5,11 @@
 //! - microphones: Core Audio's sessions on each connected capture device. A
 //!   program recording has an active one. Watching opens no stream, so it
 //!   neither counts as use nor switches a Bluetooth headset to its call mode.
+//! - muted: Windows' own switch tells of itself, and a Logitech headset of
+//!   its button (`services::headset`). Another headset's button may tell
+//!   nothing; then the signal is exact zeros (`poni_core::capture::Silence`),
+//!   so its level is read, only while another program listens and someone is
+//!   there.
 //! - cameras: Media Foundation's sensor activity monitor, loaded only once a
 //!   camera is connected.
 //!
@@ -13,18 +18,22 @@
 //! wake it: Core Audio must not be called back from inside them.
 
 use crate::events::{AppEvent, EventSink};
+use crate::services::headset::Headset;
 use crate::services::sysmon::app_name;
-use poni_core::capture::{names, InUse};
+use poni_core::capture::{names, InUse, Silence};
+use poni_core::{centurion, power};
 use std::collections::HashMap;
 use std::ffi::c_void;
-use std::sync::mpsc::{self, Receiver, Sender};
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::time::{Duration, Instant};
 use windows::core::{implement, Interface, Result, GUID, PCWSTR, PWSTR};
 use windows::Win32::Devices::DeviceAndDriverInstallation::{
     CM_Get_Device_Interface_List_SizeW, CM_Register_Notification, CM_Unregister_Notification, CM_GET_DEVICE_INTERFACE_LIST_PRESENT, CM_NOTIFY_ACTION,
     CM_NOTIFY_EVENT_DATA, CM_NOTIFY_FILTER, CM_NOTIFY_FILTER_TYPE_DEVICEINTERFACE, CR_SUCCESS, HCMNOTIFICATION,
 };
 use windows::Win32::Foundation::BOOL;
+use windows::Win32::Media::Audio::Endpoints::{IAudioEndpointVolume, IAudioEndpointVolumeCallback, IAudioEndpointVolumeCallback_Impl, IAudioMeterInformation};
 use windows::Win32::Media::Audio::*;
 use windows::Win32::Media::MediaFoundation::{
     IMFSensorActivitiesReport, IMFSensorActivitiesReportCallback, IMFSensorActivitiesReportCallback_Impl, IMFSensorActivityMonitor,
@@ -36,11 +45,14 @@ use windows::Win32::UI::Shell::PropertiesSystem::PROPERTYKEY;
 /// Starting a call opens and closes the device a few times: look once this
 /// long has passed since the first notice.
 const SETTLE: Duration = Duration::from_millis(60);
+/// Between two reads of a listening microphone's level: the mark follows a
+/// headset's mute button within half a second, for about 6 Mcycles a second.
+const LEVEL: Duration = Duration::from_millis(100);
 /// KSCATEGORY_VIDEO_CAMERA: the class every camera programs can use is in.
 const CAMERAS: GUID = GUID::from_u128(0xe5323777_f976_4f5b_9b55_b94699c46e44);
 
 enum Msg {
-    /// A session began, stopped or ended.
+    /// A session began, stopped or ended, or a microphone was muted or not.
     Sessions,
     /// A microphone was plugged in or taken out.
     Mics,
@@ -48,6 +60,8 @@ enum Msg {
     Cameras,
     /// Each camera in the report (its link) and the processes streaming from it.
     Streaming(Vec<(String, Vec<u32>)>),
+    /// Nobody is there to see the marks: read no levels.
+    Rest(bool),
     Stop,
 }
 
@@ -70,6 +84,11 @@ impl CaptureUse {
         })?;
         Ok(Self { tx })
     }
+
+    /// Nobody at the PC, or battery saver: levels aren't read then.
+    pub fn rest(&self, rest: bool) {
+        let _ = self.tx.send(Msg::Rest(rest));
+    }
 }
 
 impl Drop for CaptureUse {
@@ -84,19 +103,29 @@ fn follow(sink: EventSink, tx: Sender<Msg>, rx: Receiver<Msg>, mic: bool, cam: b
     let mut mics = mic.then(|| Mics::start(&tx)).and_then(|m| m.map_err(|e| crate::pwarn!("capture: microphones can't be followed ({e})")).ok());
     let mut cams = cam.then(|| Cams::start(&tx));
     crate::pinfo!("capture: following {} microphones, camera connected: {}", mics.as_ref().map_or(0, |m| m.list.len()), cams.as_ref().is_some_and(|c| c.monitor.is_some()));
-    let (mut shown, mut before) = (InUse::default(), None);
+    let (mut shown, mut before, mut rest) = (InUse::default(), None, false);
+    let t0 = Instant::now();
     loop {
         // Names are read from files: only when who uses what changed.
         let pids = (mics.as_ref().map(Mics::recording).unwrap_or_default(), cams.as_ref().map(Cams::streaming).unwrap_or_default());
-        if before.as_ref() != Some(&pids) {
-            let now = InUse { mic: names(&pids.0, own, app_name), cam: names(&pids.1, own, app_name) };
+        let (muted, level) = mics.as_mut().map_or((false, false), |m| m.muted(own, rest, t0.elapsed().as_millis() as u64));
+        if before.as_ref() != Some(&pids) || muted != shown.muted {
+            let now = InUse { mic: names(&pids.0, own, app_name), cam: names(&pids.1, own, app_name), muted };
             before = Some(pids);
             if now != shown {
+                if now.muted != shown.muted {
+                    crate::pinfo!("capture: microphone {}", if now.muted { "muted" } else { "no longer muted" });
+                }
                 shown = now.clone();
                 sink.send(AppEvent::Capture(now));
             }
         }
-        let Ok(first) = rx.recv() else { return };
+        let next = if level { rx.recv_timeout(LEVEL) } else { rx.recv().map_err(|_| RecvTimeoutError::Disconnected) };
+        let first = match next {
+            Ok(m) => m,
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => return,
+        };
         if matches!(first, Msg::Stop) {
             return;
         }
@@ -105,6 +134,7 @@ fn follow(sink: EventSink, tx: Sender<Msg>, rx: Receiver<Msg>, mic: bool, cam: b
             match m {
                 Msg::Stop => return,
                 Msg::Sessions => {}
+                Msg::Rest(r) => rest = r,
                 Msg::Mics => {
                     if let Some(m) = &mut mics {
                         m.find();
@@ -176,6 +206,43 @@ impl Mics {
         pids.dedup();
         pids
     }
+
+    /// Every microphone other programs listen to gives nothing; with none
+    /// listened to, the default one is off. And whether
+    /// a level has to be read again to know.
+    fn muted(&mut self, own: u32, rest: bool, ms: u64) -> (bool, bool) {
+        let (mut used, mut all, mut again) = (false, true, false);
+        for m in &mut self.list {
+            if !m.sessions.iter().any(|s| s.pid != own && s.state() == Some(AudioSessionStateActive)) {
+                m.silence = Silence::default();
+                continue;
+            }
+            used = true;
+            if m.off() {
+                continue;
+            }
+            // It says it isn't muted: no level to read.
+            if m.button().is_some() {
+                all = false;
+                continue;
+            }
+            // At rest the mark isn't crossed: rather "it may listen" than a
+            // mute that no longer holds.
+            let silent = match (rest, m.level()) {
+                (false, Some(peak)) => {
+                    again = true;
+                    m.silence.read(peak, ms)
+                }
+                _ => false,
+            };
+            all &= silent;
+        }
+        if used {
+            return (all, again);
+        }
+        let default = unsafe { self.devices.GetDefaultAudioEndpoint(eCapture, eConsole).and_then(|d| d.GetId()).map(|id| taken(id)) };
+        (default.is_ok_and(|id| self.list.iter().any(|m| m.id == id && m.off())), false)
+    }
 }
 
 impl Drop for Mics {
@@ -197,6 +264,13 @@ unsafe fn connected(devices: &IMMDeviceEnumerator) -> Result<Vec<(String, IMMDev
     Ok(out)
 }
 
+/// The USB ids of the device a microphone is part of.
+unsafe fn usb_of(device: &IMMDevice) -> Option<(u16, u16)> {
+    let topology: IDeviceTopology = device.Activate(CLSCTX_ALL, None).ok()?;
+    let path = taken(topology.GetConnector(0).ok()?.GetDeviceIdConnectedTo().ok()?);
+    power::usb_ids(&path)
+}
+
 /// A string Windows allocated for us.
 unsafe fn taken(p: PWSTR) -> String {
     let s = p.to_string().unwrap_or_default();
@@ -210,6 +284,12 @@ struct Mic {
     manager: IAudioSessionManager2,
     begun: IAudioSessionNotification,
     sessions: Vec<Session>,
+    /// Windows' switch for it, with the notice of a change.
+    volume: Option<(IAudioEndpointVolume, IAudioEndpointVolumeCallback)>,
+    meter: Option<IAudioMeterInformation>,
+    silence: Silence,
+    /// Its own mute button, where it tells of it.
+    headset: Option<Headset>,
 }
 
 impl Mic {
@@ -217,10 +297,35 @@ impl Mic {
         let manager: IAudioSessionManager2 = device.Activate(CLSCTX_ALL, None)?;
         let begun: IAudioSessionNotification = Begun(tx.clone()).into();
         manager.RegisterSessionNotification(&begun)?;
-        let mut m = Self { id, manager, begun, sessions: Vec::new() };
+        // (Without these two it is followed all the same, never as muted.)
+        let volume = device.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None).and_then(|v| {
+            let off = v.GetMute()?.as_bool();
+            let cb: IAudioEndpointVolumeCallback = Switched(tx.clone(), AtomicBool::new(off)).into();
+            v.RegisterControlChangeNotify(&cb)?;
+            Ok((v, cb))
+        });
+        let meter = device.Activate::<IAudioMeterInformation>(CLSCTX_ALL, None);
+        let word = tx.clone();
+        let headset = usb_of(device).filter(|ids| ids.0 == centurion::VENDOR).and_then(|ids| Headset::follow(ids, move || drop(word.send(Msg::Sessions))));
+        let mut m = Self { id, manager, begun, sessions: Vec::new(), volume: volume.ok(), meter: meter.ok(), silence: Silence::default(), headset };
         // (New sessions are told of only after the list was read once.)
         m.look(tx);
         Ok(m)
+    }
+
+    /// Switched off in Windows, or by its own button.
+    fn off(&self) -> bool {
+        self.button() == Some(true) || self.volume.as_ref().is_some_and(|(v, _)| unsafe { v.GetMute() }.is_ok_and(|m| m.as_bool()))
+    }
+
+    fn button(&self) -> Option<bool> {
+        self.headset.as_ref()?.muted()
+    }
+
+    /// The peak of the last few milliseconds, from the stream the listening
+    /// program has open.
+    fn level(&self) -> Option<f32> {
+        unsafe { self.meter.as_ref()?.GetPeakValue() }.ok()
     }
 
     /// Drop the sessions that ended, follow the new ones.
@@ -255,6 +360,9 @@ impl Drop for Mic {
     fn drop(&mut self) {
         unsafe {
             let _ = self.manager.UnregisterSessionNotification(&self.begun);
+            if let Some((v, cb)) = &self.volume {
+                let _ = v.UnregisterControlChangeNotify(cb);
+            }
         }
     }
 }
@@ -296,10 +404,29 @@ impl IMMNotificationClient_Impl for Plugged_Impl {
         let _ = self.0.send(Msg::Mics);
         Ok(())
     }
-    fn OnDefaultDeviceChanged(&self, _: EDataFlow, _: ERole, _: &PCWSTR) -> Result<()> {
+    fn OnDefaultDeviceChanged(&self, flow: EDataFlow, _: ERole, _: &PCWSTR) -> Result<()> {
+        if flow == eCapture {
+            let _ = self.0.send(Msg::Mics);
+        }
         Ok(())
     }
     fn OnPropertyValueChanged(&self, _: &PCWSTR, _: &PROPERTYKEY) -> Result<()> {
+        Ok(())
+    }
+}
+
+/// The microphone's switch in Windows, and whether it was off. Calls change
+/// the level all the time, and that is no news.
+#[implement(IAudioEndpointVolumeCallback)]
+struct Switched(Sender<Msg>, AtomicBool);
+
+impl IAudioEndpointVolumeCallback_Impl for Switched_Impl {
+    fn OnNotify(&self, data: *mut AUDIO_VOLUME_NOTIFICATION_DATA) -> Result<()> {
+        let Some(d) = (unsafe { data.as_ref() }) else { return Ok(()) };
+        let off = d.bMuted.as_bool();
+        if self.1.swap(off, Ordering::Relaxed) != off {
+            let _ = self.0.send(Msg::Sessions);
+        }
         Ok(())
     }
 }
@@ -514,6 +641,49 @@ mod tests {
             t.join().unwrap();
             assert!(on.is_some_and(|u| u.mic.len() == others.mic.len() + 1));
             assert_eq!(off.map(|u| u.mic), Some(others.mic));
+        }
+    }
+
+    /// Windows' switch for the default microphone, off and on again, must be
+    /// told of with nobody listening. Left alone while a program listens.
+    #[test]
+    #[ignore = "switches the real microphone off for a moment"]
+    fn mute_live() {
+        let (tx, rx) = mpsc::channel();
+        let (word, wrx) = mpsc::channel();
+        let stop = word.clone();
+        let sink = EventSink::for_test(tx);
+        let t = std::thread::spawn(move || unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            follow(sink, word, wrx, true, false, 0);
+        });
+        let next = |ms: u64| match rx.recv_timeout(Duration::from_millis(ms)) {
+            Ok(AppEvent::Capture(u)) => Some(u),
+            _ => None,
+        };
+        if let Some(u) = next(700) {
+            eprintln!("skipped: in use or muted already ({u:?})");
+            return;
+        }
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let e: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).unwrap();
+            let Ok(d) = e.GetDefaultAudioEndpoint(eCapture, eConsole) else {
+                eprintln!("skipped: no microphone is connected");
+                return;
+            };
+            let v: IAudioEndpointVolume = d.Activate(CLSCTX_ALL, None).unwrap();
+            let t0 = Instant::now();
+            v.SetMute(true, std::ptr::null()).unwrap();
+            let off = next(1500);
+            let after = t0.elapsed();
+            v.SetMute(false, std::ptr::null()).unwrap();
+            let on = next(1500);
+            eprintln!("muted after {after:?}: {off:?}; then {on:?}");
+            let _ = stop.send(Msg::Stop);
+            t.join().unwrap();
+            assert_eq!(off, Some(InUse { muted: true, ..Default::default() }));
+            assert_eq!(on, Some(InUse::default()));
         }
     }
 }

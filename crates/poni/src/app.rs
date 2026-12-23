@@ -1509,6 +1509,7 @@ impl App {
                 let p = services::power::query();
                 self.on_event(AppEvent::Power(p));
                 self.tell_sysmon_rest();
+                self.tell_capture_rest();
                 self.set_usage_watch();
                 self.request_frame();
                 Some(LRESULT(1))
@@ -1520,6 +1521,7 @@ impl App {
                     _ => {}
                 }
                 self.tell_sysmon_rest();
+                self.tell_capture_rest();
                 self.set_usage_watch();
                 self.request_frame();
                 Some(LRESULT(0))
@@ -3007,7 +3009,6 @@ impl App {
         }
         self.st.now = self.st.now.max(clock::mono());
         let project = if e.project.is_empty() { "Claude Code".to_string() } else { e.project.clone() };
-        let open = Some(NoticeAction::OpenPage(PageKind::Claude));
         let session = e.session.clone();
         // Its permission requests this settles: the call ran, or the turn moved on.
         use poni_core::claude_code::Kind;
@@ -3018,7 +3019,8 @@ impl App {
         };
         self.settled(&settled);
         let change = self.st.claude.apply(e, self.st.now);
-        // A finished session's notice brings its window forward when clicked.
+        // A click on the notice brings the session's window forward: what it
+        // waits for here is answered there.
         let window = self.st.claude.list().iter().find(|s| s.id == session).map_or(0, |s| s.window);
         // Only the rare changes are logged (hooks run on every tool call).
         if change != Change::None {
@@ -3028,7 +3030,7 @@ impl App {
         // too, but only for a few seconds, then the island hides again.
         let over_fullscreen = self.fullscreen_on && change != Change::None;
         match change {
-            Change::NowWaiting => self.st.notify(Icon::Ai, activities::CLAUDE_ORANGE, "Claude is waiting", project, 6.0, open),
+            Change::NowWaiting => self.st.notify(Icon::Ai, activities::CLAUDE_ORANGE, "Claude is waiting", project, 6.0, Some(NoticeAction::FocusClaude(window))),
             Change::NowDone => self.st.notify(Icon::Ai, palette::GREEN, "Claude finished", project, 4.0, Some(NoticeAction::FocusClaude(window))),
             Change::None => {}
         }

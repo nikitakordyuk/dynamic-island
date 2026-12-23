@@ -1,6 +1,6 @@
 # Tasks: clipboard history, Windows notifications, microphone and camera indicator
 
-Status: Done, except what needs the user (see requirements.md) · Last updated: 2026-12-22 · Design: [design.md](design.md)
+Status: Done, except what needs the user (see requirements.md) · Last updated: 2026-12-23 · Design: [design.md](design.md)
 
 - [x] **1. Clipboard history, the rules** (`poni-core/src/clip_history.rs`, `addons.rs`) — R1, R2, R4, R5. Verify: unit tests.
 - [x] **2. Clipboard, Windows' side** (`services/clipboard.rs`, `services/clip_watch.rs`) — R1–R4. Verify: unit tests, live test.
@@ -10,6 +10,8 @@ Status: Done, except what needs the user (see requirements.md) · Last updated: 
 - [x] **6. Marks on the island and their switches** (`marks.rs`, `activities.rs`, `settings.rs`, `settings_window.rs`) — R11–R15. Verify: unit tests, self-test scenes.
 - [x] **7. Whole-app checks**: all tests, clippy, self-test (Classic and Glass whole, Pill and Diorama the new scenes), load before and after.
 - [x] **8. Documents**: `README.md`, `PRIVACY.md`, `ARCHITECTURE.md`; mark the requirements verified.
+- [x] **9. A muted microphone is crossed out** (`capture.rs`, `capture_use.rs`, `marks.rs`, `icons.rs`, `app_live.rs`) — R17, R18. Verify: unit tests, `mute_live`, self-test scenes `marks-muted`, `marks-openmuted`, the real button.
+- [x] **10. The headset's button without a call** (`poni-core/src/centurion.rs`, `services/headset.rs`, `capture_use.rs`) — R17, R18. Verify: unit tests on the headset's real frames, `headset_live`, the real button.
 
 ## Implementation notes
 - The marks are part of `activities::geom` and `activities::draw` (and `pages::draw_expanded`), so the ghost of a morph

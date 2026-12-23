@@ -486,7 +486,7 @@ pub fn blocks(section: Section, st: &AppState) -> Vec<Block> {
             all.push(Block::Group(
                 Some("While in use"),
                 vec![
-                    switch(Key::MarkMic, "Microphone", Some("A mark on the island while a program listens"), s.mark_mic),
+                    switch(Key::MarkMic, "Microphone", Some("A mark while a program listens, crossed out when muted"), s.mark_mic),
                     switch(Key::MarkCamera, "Camera", Some("A mark on the island while a program watches"), s.mark_camera),
                 ],
             ));

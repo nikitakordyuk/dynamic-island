@@ -1,7 +1,8 @@
 //! The marks that say a microphone or a camera is in use
 //! (`specs/clipboard-notifications-privacy`): discs at the closed island's
 //! right end, orange with a white microphone and green with a white camera,
-//! and on the open island a line at the bottom that names the programs.
+//! and on the open island a line at the bottom that names the programs. A
+//! muted microphone is crossed out on grey.
 //!
 //! The island grows for them ([`grow`]) and its content keeps the size it
 //! has without them ([`split`]), so nothing it shows gives way. They stand
@@ -24,6 +25,8 @@ const ONE: f32 = 24.0;
 /// The open island's line.
 const LINE: f32 = 22.0;
 const LINE_DISC: f32 = 14.0;
+/// A muted microphone's disc: solid, so it reads on any glass.
+const MUTED: Color = Color::hex(0x636366);
 /// The pill the marks have to themselves with the Hidden idle look.
 const ALONE_H: f32 = 28.0;
 
@@ -79,17 +82,21 @@ pub fn whole(st: &AppState, content: Rect) -> Rect {
     Rect::new(content.x, content.y, content.w + more, content.h)
 }
 
-fn disc(ui: &mut Ui, c: Point, size: f32, mic: bool) {
-    let (icon, color) = if mic { (Icon::Mic, palette::ORANGE) } else { (Icon::Camera, palette::GREEN) };
+fn disc(ui: &mut Ui, st: &AppState, c: Point, size: f32, mic: bool) {
+    let (icon, color) = match (mic, st.capture.muted) {
+        (true, true) => (Icon::MicOff, MUTED),
+        (true, false) => (Icon::Mic, palette::ORANGE),
+        _ => (Icon::Camera, palette::GREEN),
+    };
     ui.c.fill_circle(c, size / 2.0, color);
     let s = size * 0.66;
     // White in every look: the discs keep their colours on light glass too.
     ui.c.unthemed(|c2| c2.icon(icon, Rect::from_center(c, s, s), Color::white(1.0)));
 }
 
-/// The kinds in use, the microphone first.
+/// The kinds with a mark, the microphone first.
 fn kinds(st: &AppState) -> impl Iterator<Item = bool> {
-    let (mic, cam) = (!st.capture.mic.is_empty(), !st.capture.cam.is_empty());
+    let (mic, cam) = (st.capture.mic_mark(), !st.capture.cam.is_empty());
     [(mic, true), (cam, false)].into_iter().filter(|k| k.0).map(|k| k.1)
 }
 
@@ -104,7 +111,7 @@ pub fn draw(ui: &mut Ui, st: &AppState, mode: &Mode, r: Rect) {
     let x0 = if alone(mode, st) { r.center().x - all / 2.0 } else { r.right() - all - ((r.h - DISC) / 2.0).min(8.0) };
     for (i, mic) in kinds(st).enumerate() {
         let c = Point::new(x0 + DISC / 2.0 + i as f32 * (DISC + GAP), r.center().y);
-        disc(ui, c, DISC, mic);
+        disc(ui, st, c, DISC, mic);
     }
 }
 
@@ -118,8 +125,8 @@ fn line(ui: &mut Ui, st: &AppState, r: Rect) {
     let share = (end - x) / st.capture.marks().max(1) as f32;
     let ts = TextStyle::footnote().color(palette::TEXT_DIM);
     for mic in kinds(st) {
-        let text = poni_core::capture::line(if mic { &st.capture.mic } else { &st.capture.cam });
-        disc(ui, Point::new(x + LINE_DISC / 2.0, cy), LINE_DISC, mic);
+        let text = if mic { st.capture.mic_line() } else { poni_core::capture::line(&st.capture.cam) };
+        disc(ui, st, Point::new(x + LINE_DISC / 2.0, cy), LINE_DISC, mic);
         let tx = x + LINE_DISC + 6.0;
         let w = ui.c.measure(&text, &ts, 1000.0).0.ceil().min(share - LINE_DISC - 18.0);
         ui.c.text(&text, Rect::new(tx, cy - 9.0, w, 18.0), &ts);
@@ -137,7 +144,7 @@ mod tests {
 
     fn using(mic: bool, cam: bool) -> InUse {
         let v = |b: bool| if b { vec!["Discord".to_string()] } else { vec![] };
-        InUse { mic: v(mic), cam: v(cam) }
+        InUse { mic: v(mic), cam: v(cam), muted: false }
     }
 
     #[test]

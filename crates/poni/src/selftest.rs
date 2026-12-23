@@ -597,6 +597,8 @@ fn seed_clipboard(st: &mut AppState, scene: Scene) {
 enum MarkScene {
     /// The clock and a microphone.
     Mic,
+    /// The same, muted.
+    Muted,
     Both,
     /// Both beside a song.
     Music,
@@ -604,6 +606,8 @@ enum MarkScene {
     Hidden,
     /// The open island's line.
     Open,
+    /// The same with the microphone muted.
+    OpenMuted,
 }
 
 fn seed_marks(st: &mut AppState, scene: Scene) {
@@ -612,7 +616,8 @@ fn seed_marks(st: &mut AppState, scene: Scene) {
         return;
     };
     st.capture.mic = vec!["Discord".into(), "Google Chrome".into()];
-    st.capture.cam = if k == MarkScene::Mic { vec![] } else { vec!["Google Chrome".into()] };
+    st.capture.cam = if matches!(k, MarkScene::Mic | MarkScene::Muted) { vec![] } else { vec!["Google Chrome".into()] };
+    st.capture.muted = matches!(k, MarkScene::Muted | MarkScene::OpenMuted);
 }
 
 /// The WhatsApp message in the Notifications scenes (made up: the self-test
@@ -1119,10 +1124,12 @@ const SCENES: &[Scene] = &[
     Scene::Page(PageKind::Clipboard),
     Scene::ClipboardEmpty,
     Scene::Marks(MarkScene::Mic),
+    Scene::Marks(MarkScene::Muted),
     Scene::Marks(MarkScene::Both),
     Scene::Marks(MarkScene::Music),
     Scene::Marks(MarkScene::Hidden),
     Scene::Marks(MarkScene::Open),
+    Scene::Marks(MarkScene::OpenMuted),
     // Notifications: a message on the closed island (shown, and waiting for
     // Show), then its page once Windows allows it and before it was asked.
     Scene::MessageNotice,
@@ -1274,7 +1281,7 @@ impl Scene {
             Scene::DownloadsEmpty => Some(PageKind::Downloads),
             Scene::NotifyAsk => Some(PageKind::Notifications),
             Scene::ClipboardEmpty => Some(PageKind::Clipboard),
-            Scene::Marks(MarkScene::Open) => Some(PageKind::Media),
+            Scene::Marks(MarkScene::Open | MarkScene::OpenMuted) => Some(PageKind::Media),
             Scene::Ai(_) => Some(PageKind::Ai),
             Scene::IslandOpenAtEdge => Some(PageKind::Media),
             _ => None,

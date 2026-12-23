@@ -108,6 +108,15 @@ impl App {
                 Ok(c) => self.live.capture = Some(c),
                 Err(e) => crate::pwarn!("capture: no thread to follow it on ({e})"),
             }
+            self.tell_capture_rest();
+        }
+    }
+
+    /// Nobody at the PC, or battery saver: the microphone's level isn't read.
+    pub(super) fn tell_capture_rest(&self) {
+        if let Some(c) = &self.live.capture {
+            let r = self.rest_now();
+            c.rest(r.away || r.saver);
         }
     }
 
@@ -115,6 +124,7 @@ impl App {
         // (The last word of one just stopped may still arrive.)
         if !self.st.settings.mark_mic {
             now.mic.clear();
+            now.muted = false;
         }
         if !self.st.settings.mark_camera {
             now.cam.clear();

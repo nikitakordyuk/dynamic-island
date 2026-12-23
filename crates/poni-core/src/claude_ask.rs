@@ -74,8 +74,12 @@ pub struct Request {
 }
 
 /// Questions and plans need more than yes or no: they are Claude's to ask.
+/// So are the tools that ask for access (to the PC's apps, the whole screen,
+/// a site): the Claude app waits for an answer in its own window even after
+/// a hook allowed the call, so Allow here would do nothing.
 pub fn needs_claude(tool: &str) -> bool {
-    matches!(tool, "AskUserQuestion" | "ExitPlanMode")
+    let of_server = tool.strip_prefix("mcp__").and_then(|t| t.rsplit_once("__")).map(|t| t.1);
+    matches!(tool, "AskUserQuestion" | "ExitPlanMode") || matches!(of_server, Some("request_access" | "request_full_control"))
 }
 
 /// The tool a hook's input asks for.
@@ -366,6 +370,12 @@ mod tests {
         assert_eq!(parse(&raw("Bash", json!({"cmd": "rm -rf /"}), None)), None, "no command in a known tool");
         assert_eq!(parse(&raw("Bash", json!({"command": "  "}), None)), None);
         assert_eq!(parse(&raw("AskUserQuestion", json!({"questions": []}), None)), None);
+        for access in ["mcp__computer-use__request_access", "mcp__computer-use__request_full_control", "mcp__Claude_Browser__request_access"] {
+            assert_eq!(parse(&raw(access, json!({"reason": "x"}), None)), None, "{access}");
+        }
+        for plain in ["mcp__computer-use__screenshot", "mcp__github__request_access_log", "request_access"] {
+            assert!(parse(&raw(plain, json!({}), None)).is_some(), "{plain}");
+        }
         assert_eq!(parse(&raw("ExitPlanMode", json!({"plan": "x"}), None)), None);
         assert_eq!(parse(&raw("Bash", json!({"command": "x".repeat(INPUT_MAX)}), None)), None);
         assert_eq!(parse(b"{}"), None);

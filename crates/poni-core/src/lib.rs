@@ -9,6 +9,7 @@
 
 pub mod addons;
 pub mod capture;
+pub mod centurion;
 pub mod claude_ask;
 pub mod claude_code;
 pub mod clip_history;

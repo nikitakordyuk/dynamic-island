@@ -187,7 +187,7 @@ impl Drop for Psu {
 }
 
 /// Every present HID interface's path.
-fn hid_paths() -> Vec<String> {
+pub(super) fn hid_paths() -> Vec<String> {
     let mut paths = Vec::new();
     unsafe {
         let Ok(set) = SetupDiGetClassDevsW(Some(&HID_INTERFACES), PCWSTR::null(), HWND::default(), DIGCF_PRESENT | DIGCF_DEVICEINTERFACE) else {

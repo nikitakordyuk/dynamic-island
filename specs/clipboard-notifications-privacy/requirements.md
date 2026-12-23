@@ -1,6 +1,6 @@
 # Requirements: clipboard history, Windows notifications, microphone and camera indicator
 
-Status: Partially done (what the user has to check is under Verification) · Last updated: 2026-12-22
+Status: Partially done (what the user has to check is under Verification) · Last updated: 2026-12-23
 
 ## Goal
 The island keeps the last things copied, shows new notifications from the apps the user picks, and shows when a program
@@ -58,10 +58,15 @@ is using the microphone or the camera.
   camera mark. Plugging one in or out SHALL take effect without a restart.
 - **R13.** WHEN the island is open and a mark is on THE SYSTEM SHALL name the program or programs using the device.
 - **R14.** Each mark SHALL have its own switch in Settings, on by default.
+- **R17.** (Added 2026-12-23.) WHILE a program uses the microphone and the microphone is muted, in Windows or by the
+  headset's own button, THE SYSTEM SHALL show its mark crossed out, within half a second of the change.
+- **R18.** (Added 2026-12-23.) WHILE the default microphone is switched off, in Windows or by the button of a Logitech
+  headset that tells of it, THE SYSTEM SHALL show the crossed mark also with no program using it, and SHALL NOT open the
+  microphone to know.
 - **R15.** The marks SHALL NOT hide or push out what the closed island already shows (music, timer, Claude, clock).
 
 ## Non-functional requirements
-- Nothing polls at rest. The clipboard, the devices and their use are followed through Windows' own change notices.
+- Nothing polls at rest. (Only while a program listens, the microphone's level is read ten times a second, for R17.) The clipboard, the devices and their use are followed through Windows' own change notices.
 - Nothing is sent over the network.
 - The marks stand still, so they cost no frames while they show.
 - No new crate.
@@ -95,5 +100,6 @@ None.
 | R11, R13 (microphone) | `capture_live`; the built app showed the mark while Settings' Sound page used the microphone | verified; the open island's line only in self-test pictures |
 | R11, R13 (camera) | the monitor starts; no camera is connected | not verified |
 | R12 | no camera, no mark | plugging in and out not verified |
+| R17, R18 | unit tests on the headset's real frames; `headset_live`; the built app with the user pressing the button, photographed after each press, and after 24 minutes at rest | verified with the PRO X3 LIGHTSPEED; not verified: the button with no program listening, `mute_live` (Windows' switch; a game held the microphone), the headset switched off and on, other headsets |
 | R14 | self-test picture of the switches | not switched by hand |
 | R15 | unit test in four themes: the content keeps its size; self-test pictures | verified |

@@ -83,6 +83,22 @@ of program names:
 Callbacks only wake the thread; Core Audio forbids more. A program that ends without closing its session is covered:
 Windows reports the session as expired.
 
+**Muted** (R17, R18, added 2026-12-23). Three sources, the first that knows decides:
+1. *Windows' own switch:* `IAudioEndpointVolume` with its change notice.
+2. *The headset itself* (`services/headset.rs`, `poni-core/src/centurion.rs`). The PRO X3 LIGHTSPEED's button changes
+   nothing Windows shows, but over Logitech's USB channel (HID usage page FFA0, report 0x50, "Centurion") the headset
+   answers whether it is muted (feature 0x0601, function 0) and tells of each press by itself. Seen on the user's headset
+   with the microphone closed. The thread `poni-headset` asks once and sleeps; it asks anew when the headset reconnects,
+   and ends with the headset's microphone. Only questions are sent; function 2, which sets it, never. The microphone and
+   the channel are matched by USB ids (`IDeviceTopology`). HID needs one more feature of the `windows` crate, no crate.
+3. *Silence,* for other headsets: a muted one gives exact zeros, while a quiet room gives noise. So while another program
+   listens, the endpoint's peak (`IAudioMeterInformation`, no stream of our own) is read every 100 ms: zeros for 300 ms
+   are a mute, for 1 s when nothing was heard yet.
+
+The mark is then a crossed microphone on grey, and the line says "Muted · Discord" or "Microphone muted". Holding the
+microphone open all day to see the silence was rejected: Windows would show it as in use, a wireless headset would lose
+battery, a Bluetooth one would drop to call quality.
+
 **On the closed island.** `marks.rs` adds a strip at the right end: a 18 DIP disc per device, orange with a white
 microphone, green with a white camera. White on a filled disc stays readable on any glass.
 - `marks::grow(mode, geom)` widens the island by 24 DIPs for one mark, 46 for two;
@@ -153,4 +169,5 @@ retried as today, then that copy is skipped. If the camera monitor can't start, 
 - Two WNF states are undocumented; `wnf.rs` keeps them in one place, with a fallback for the first.
 - A program that keeps the microphone open all the time (a voice changer, a noise filter) keeps the mark on. A muted
   Discord may too: Windows sees the microphone as in use. If that bothers the user, a list of programs to ignore is next.
+- A microphone whose driver gives exact zeros between words (some noise filters do) would look muted in the pauses.
 - With Windows' banners on, a message shows twice: in the corner and on the island.
