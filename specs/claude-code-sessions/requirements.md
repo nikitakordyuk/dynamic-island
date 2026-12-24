@@ -68,12 +68,14 @@ user can leave a session running and get back to it when it needs them, without 
 
 - **R12.** WHEN the user clicks a session in the Claude tab THE SYSTEM SHALL bring that session's window forward
   (the terminal or the Claude app, restored if minimized); IF its window isn't known or is gone THEN THE SYSTEM
-  SHALL open the Claude app (`claude://`). The exact terminal tab or chat inside the app is not chosen (revision 3).
+  SHALL open the Claude app (`claude://`). The exact terminal tab is not chosen (revision 3). A session of the Claude
+  app SHALL open at its own chat, by the link the app gives for it (`claude://claude.ai/epitaxy/local_…`; the number
+  comes from `CLAUDE_CODE_HOST_SESSION_ID`, which the app sets for each chat's processes) (added 2026-12-23).
   - Verified: [ ] process chain checked by hand (Claude Code → Claude helper → Claude app with a window); not clicked
     by hand yet
 
 - **R13.** WHEN the user clicks a "Claude finished" notice THE SYSTEM SHALL bring that session's window forward (or
-  open the Claude app), as a click on its row does; the island stays closed (revision 4).
+  open the Claude app at its chat), as a click on its row does; "Claude is waiting" does the same; the island stays closed (revision 4).
   - Verified: [ ] not clicked by hand
 
 - **R14.** WHEN a session starts waiting or finishes while a full-screen app is in front (a game, a video, F11) THE
@@ -91,6 +93,15 @@ user can leave a session running and get back to it when it needs them, without 
   finish (a notice), also when the session was already done: a turn may begin without a prompt (Claude carrying on
   after a background task) and use no tool (revision 7).
   - Verified: [x] `sessions_follow_events` (a repeated Stop at once: no notice; 25 s later: a notice)
+
+- **R17.** WHEN a session's Claude Code process ends without its last event (stopped by a time limit, Task Manager or
+  a closed terminal) THE SYSTEM SHALL drop the session at once if it was working or waiting, with its permission
+  requests; a finished one stays in the list, as its row leads to its chat. WHEN Claude Code itself stops the hook
+  that waits for an answer THE SYSTEM SHALL no longer show the session as waiting. The process is followed by a wait
+  that Windows wakes, not by polling (added 2026-12-24).
+  - Verified: [x] `a_stopped_process_takes_its_unfinished_sessions`, `a_stopped_process_is_told_once`; live with a test
+    copy: the process of a waiting session killed, and only its hook stopped;
+    a real `claude -p` killed while it worked
 
 ## Non-functional requirements
 - Nothing runs at rest: no polling, no file watching, no timer while no session is active. The island only reacts
@@ -111,10 +122,10 @@ user can leave a session running and get back to it when it needs them, without 
   moves, switching the add-on off and on again fixes the path.
 - "Done" sessions stay in the tab list until they end or go stale, but do not count on the pill.
 - The stale timeout for R10 is a few hours (picked in design).
-- Clicking a session in the list does not switch to its terminal (see Out of scope).
+- Clicking a session in the list does not choose the terminal's tab (see Out of scope).
 
 ## Out of scope
-- Choosing the exact terminal tab or chat. Answering permission prompts: see `specs/claude-permissions`.
+- Choosing the exact terminal tab. Answering permission prompts: see `specs/claude-permissions`.
 - Showing the session's messages, tool calls, cost or token use.
 - Other agents (Codex, Cursor and so on).
 - Reading Claude Code's transcript files.

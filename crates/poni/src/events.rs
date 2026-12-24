@@ -142,6 +142,8 @@ pub enum AppEvent {
     Usage(crate::services::usage::UsageEvent),
     /// A Claude Code permission request came or went (`services::claude_ask`).
     Ask(crate::services::claude_ask::AskEvent),
+    /// A followed Claude Code process ended (`services::claude_life`).
+    ClaudeEnded(u32),
     /// Start with Windows is on (true) or off, read for the Settings page.
     Autostart(bool),
     /// The Glass theme's screen copy has new pixels (or stopped).

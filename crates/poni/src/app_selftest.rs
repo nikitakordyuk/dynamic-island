@@ -228,7 +228,7 @@ impl App {
         out.push(("an ignored card goes unanswered", got(&five).is_none() && self.mode != Mode::Ask && self.st.asks.get(9005).is_some()));
         // Answered in Claude's own prompt: the call ran, or the turn moved on.
         use poni_core::claude_code::{HookEvent, Kind};
-        let event = |kind: Kind, session: &str, call: u64| HookEvent { session: session.into(), project: "t".into(), kind, detail: String::new(), window: 0, call };
+        let event = |kind: Kind, session: &str, call: u64| HookEvent { session: session.into(), project: "t".into(), kind, detail: String::new(), window: 0, process: 0, chat: 0, call };
         let six = add(self, 9006, "ls -l");
         frames(self, 0.2);
         let call = self.st.asks.get(9006).map_or(0, |a| a.req.call);

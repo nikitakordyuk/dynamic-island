@@ -28,7 +28,7 @@ use windows::Win32::Storage::FileSystem::{
 };
 use windows::Win32::System::Pipes::{ConnectNamedPipe, CreateNamedPipeW, GetNamedPipeClientProcessId, GetNamedPipeServerProcessId, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT};
 use windows::Win32::System::Threading::{
-    CreateEventW, GetCurrentProcess, OpenProcess, QueryFullProcessImageNameW, SetEvent, WaitForMultipleObjects, WaitForSingleObject, INFINITE, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+    CreateEventW, GetCurrentProcess, GetExitCodeProcess, OpenProcess, QueryFullProcessImageNameW, SetEvent, WaitForMultipleObjects, WaitForSingleObject, INFINITE, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, GetWindowThreadProcessId};
 
@@ -127,7 +127,9 @@ fn ask(raw: &[u8]) -> Option<String> {
     if claude_ask::needs_claude(&tool) || claude_ask::parse(raw).is_none() {
         // Not a yes-or-no question, or not one the card can show: the island
         // says that the session waits, as it does without this hook.
-        if let Some(e) = claude_code::from_hook_input(raw) {
+        if let Some(mut e) = claude_code::from_hook_input(raw) {
+            e.chat = super::claude_hooks::chat();
+            e.process = super::claude_hooks::claude_above(std::process::id());
             super::claude_hooks::send(&claude_code::encode(&e));
         }
         return None;
@@ -223,10 +225,11 @@ impl Drop for AskHandle {
 
 /// What a request's thread reports.
 pub enum AskEvent {
-    /// A request to show.
-    New { id: u64, req: Box<Request>, handle: AskHandle },
-    /// Its hook process ended by itself.
-    Gone { id: u64 },
+    /// A request to show, and its session's Claude Code process (0: unknown).
+    New { id: u64, req: Box<Request>, process: u32, handle: AskHandle },
+    /// Its hook process ended by itself; `stopped`: Claude Code stopped it,
+    /// so the request was settled there and nothing waits any more.
+    Gone { id: u64, stopped: bool },
 }
 
 /// Requests held at once; more are left to Claude's own prompt.
@@ -265,13 +268,17 @@ fn hold(token: &str, sink: &EventSink) -> Result<(), &'static str> {
     let req = claude_ask::parse(&raw).ok_or("it can't be read")?;
     drop(raw);
     let tool = req.tool.clone();
+    let process = super::claude_hooks::claude_above(server);
     let wake = Arc::new(Handle(unsafe { CreateEventW(None, true, false, None) }.map_err(|_| "no event")?));
     let slot = Arc::new(Mutex::new(None));
     let id = NEXT_ID.fetch_add(1, Ordering::SeqCst);
-    sink.send(AppEvent::Ask(AskEvent::New { id, req: Box::new(req), handle: AskHandle { slot: slot.clone(), wake: wake.clone() } }));
+    sink.send(AppEvent::Ask(AskEvent::New { id, req: Box::new(req), process, handle: AskHandle { slot: slot.clone(), wake: wake.clone() } }));
     let first = unsafe { WaitForMultipleObjects(&[wake.0, hook.0], false, INFINITE) };
     if first != WAIT_OBJECT_0 {
-        sink.send(AppEvent::Ask(AskEvent::Gone { id }));
+        // One that leaves on its own (nobody answered in time) says 0.
+        let mut code = 0u32;
+        let stopped = unsafe { GetExitCodeProcess(hook.0, &mut code) }.is_ok() && code != 0;
+        sink.send(AppEvent::Ask(AskEvent::Gone { id, stopped }));
         return Ok(());
     }
     let answer = slot.lock().ok().and_then(|mut s| s.take());

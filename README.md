@@ -98,7 +98,7 @@ back.
 
 Switch on **Claude Code** in **+** and the island shows your Claude Code sessions: a spark and the number of
 sessions working or waiting on the closed island (the spark turns the accent colour when one waits for your
-answer or permission), a short notice when a session waits or finishes, and a **Claude** tab with every session,
+answer or permission), a short notice when a session waits or finishes (a click opens its chat in the Claude app, or its terminal), and a **Claude** tab with every session,
 its project and state. Switching it on adds the island's hooks to `%USERPROFILE%\.claude\settings.json` (or
 `CLAUDE_CONFIG_DIR`), keeping the rest of the file and a one-time copy of it as
 `settings.json.dynamic-island.bak`; switching it off takes them out again. On each session event Claude Code runs

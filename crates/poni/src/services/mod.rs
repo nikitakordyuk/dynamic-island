@@ -10,6 +10,7 @@ pub mod backdrop;
 pub mod bluetooth;
 pub mod claude_ask;
 pub mod claude_hooks;
+pub mod claude_life;
 pub mod capture_use;
 pub mod headset;
 pub mod clip_watch;

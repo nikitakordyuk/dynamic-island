@@ -1130,7 +1130,7 @@ mod tests {
     /// A Claude Code session `id` with event `kind`, the add-on on.
     fn claude(st: &mut AppState, id: &str, kind: poni_core::claude_code::Kind) {
         st.addons.insert(poni_core::addons::CLAUDE_CODE.id, poni_core::addons::Status::Ready);
-        st.claude.apply(poni_core::claude_code::HookEvent { session: id.into(), project: "island".into(), kind, detail: String::new(), window: 0, call: 0 }, st.now);
+        st.claude.apply(poni_core::claude_code::HookEvent { session: id.into(), project: "island".into(), kind, detail: String::new(), window: 0, process: 0, chat: 0, call: 0 }, st.now);
     }
 
     #[test]
@@ -1160,7 +1160,7 @@ mod tests {
         // A long name is cut.
         let mut long = AppState::new(Settings::default(), Store::default());
         long.addons.insert(poni_core::addons::CLAUDE_CODE.id, poni_core::addons::Status::Ready);
-        long.claude.apply(poni_core::claude_code::HookEvent { session: "l".into(), project: "x".repeat(40), kind: Kind::Waiting, detail: String::new(), window: 0, call: 0 }, 0.0);
+        long.claude.apply(poni_core::claude_code::HookEvent { session: "l".into(), project: "x".repeat(40), kind: Kind::Waiting, detail: String::new(), window: 0, process: 0, chat: 0, call: 0 }, 0.0);
         assert_eq!(claude_waiting(&long).unwrap().0.chars().count(), CLAUDE_NAME_MAX);
     }
 

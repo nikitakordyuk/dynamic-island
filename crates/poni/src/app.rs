@@ -494,6 +494,8 @@ pub struct App {
     /// How to answer each permission request in `AppState::asks`; dropped,
     /// Claude's own prompt decides.
     ask_handles: std::collections::HashMap<u64, services::claude_ask::AskHandle>,
+    /// The Claude Code processes of unfinished sessions, followed to their end.
+    claude_lives: std::collections::HashMap<u32, services::claude_life::Life>,
     /// When a frame-rate drop last made it peek.
     game_drop_at: f64,
     /// Show over games, the readout that stays: Alt+Shift+F hid it until the
@@ -720,6 +722,7 @@ impl App {
             game_peek_until: 0.0,
             claude_peek_until: 0.0,
             ask_handles: Default::default(),
+            claude_lives: Default::default(),
             game_drop_at: f64::NEG_INFINITY,
             game_hidden: false,
             peek_hotkey: false,
@@ -1078,10 +1081,8 @@ impl App {
         // Claude's own prompt. The request keeps waiting here too.
         if self.mode == Mode::Ask {
             if let Some(a) = self.st.ask_ui.shown.take().and_then(|id| self.st.asks.get(id)) {
-                let window = self.st.claude.list().iter().find(|s| s.id == a.req.session).map_or(0, |s| s.window);
-                if !shell::focus_window(window) {
-                    shell::open_claude_app();
-                }
+                let (window, chat) = self.st.claude.list().iter().find(|s| s.id == a.req.session).map_or((0, 0), |s| (s.window, s.chat));
+                shell::go_to_claude(window, chat);
             }
             return;
         }
@@ -1103,10 +1104,8 @@ impl App {
                     shell::open_app(&id);
                     opened = true;
                 }
-                Some(NoticeAction::FocusClaude(w)) => {
-                    if !shell::focus_window(w) {
-                        shell::open_claude_app();
-                    }
+                Some(NoticeAction::FocusClaude(w, chat)) => {
+                    shell::go_to_claude(w, chat);
                     opened = true;
                 }
                 None => {}
@@ -2474,6 +2473,7 @@ impl App {
             AppEvent::AppleMusic(status) => self.on_apple_music(status),
             AppEvent::Phone(e) => self.on_phone(e),
             AppEvent::Ask(e) => self.on_ask(e),
+            AppEvent::ClaudeEnded(pid) => self.on_claude_ended(pid),
             AppEvent::Autostart(on) => self.st.ui.autostart = Some(on),
             AppEvent::Addon { id, status } => {
                 // A late report from before a switch-off doesn't bring it back.
@@ -2866,6 +2866,7 @@ impl App {
         }
         if !on {
             self.st.claude.clear();
+            self.claude_lives.clear();
             self.drop_asks();
         }
         match services::claude_hooks::set(on, on && self.st.settings.claude_ask) {
@@ -2927,19 +2928,24 @@ impl App {
         use poni_core::claude_code::{HookEvent, Kind};
         use services::claude_ask::AskEvent;
         match e {
-            AskEvent::New { id, req, handle } => {
+            AskEvent::New { id, req, process, handle } => {
                 if !(self.st.claude_on() && self.st.settings.claude_ask) {
                     return;
                 }
-                let e = HookEvent { session: req.session.clone(), project: req.project.clone(), kind: Kind::Waiting, detail: format!("Asks to: {}", req.headline), window: 0, call: 0 };
+                let e = HookEvent { session: req.session.clone(), project: req.project.clone(), kind: Kind::Waiting, detail: format!("Asks to: {}", req.headline), window: 0, process, chat: 0, call: 0 };
                 if self.st.asks.push(id, *req) {
                     self.ask_handles.insert(id, handle);
                     // The card says it, so no "Claude is waiting" as well.
                     self.st.claude.apply(e, self.st.now);
+                    self.follow_claude();
                 }
             }
-            AskEvent::Gone { id } => {
+            AskEvent::Gone { id, stopped } => {
+                let session = self.st.asks.get(id).map(|a| a.req.session.clone());
                 self.settled(&[id]);
+                if let Some(s) = session.filter(|_| stopped) {
+                    self.ask_over(s);
+                }
             }
         }
         self.request_frame();
@@ -2956,15 +2962,20 @@ impl App {
 
     /// The person clicked: the answer goes to the hook that asked.
     fn answer_ask(&mut self, id: u64, a: poni_core::claude_ask::Answer) {
-        use poni_core::claude_code::{HookEvent, Kind};
         let Some(ask) = self.st.asks.remove(id) else { return };
         if let Some(h) = self.ask_handles.remove(&id) {
             h.answer(a);
         }
         self.st.ask_ui = Default::default();
-        // The session goes on, unless it asks for something else too.
-        if self.st.asks.of_session(&ask.req.session).is_none() {
-            self.st.claude.apply(HookEvent { session: ask.req.session, project: String::new(), kind: Kind::Tool, detail: String::new(), window: 0, call: 0 }, self.st.now);
+        self.ask_over(ask.req.session);
+    }
+
+    /// One of the session's requests is settled: it goes on, unless it asks
+    /// for something else too.
+    fn ask_over(&mut self, session: String) {
+        use poni_core::claude_code::{HookEvent, Kind};
+        if self.st.asks.of_session(&session).is_none() {
+            self.st.claude.apply(HookEvent { session, project: String::new(), kind: Kind::Tool, detail: String::new(), window: 0, process: 0, chat: 0, call: 0 }, self.st.now);
         }
     }
 
@@ -3000,6 +3011,31 @@ impl App {
         }
     }
 
+    /// Follow the processes of the sessions not finished, and only those.
+    fn follow_claude(&mut self) {
+        let want: Vec<u32> = self.st.claude.processes().collect();
+        self.claude_lives.retain(|p, _| want.contains(p));
+        for pid in want {
+            if let std::collections::hash_map::Entry::Vacant(v) = self.claude_lives.entry(pid) {
+                if let Some(l) = services::claude_life::Life::follow(pid, &self.sink) {
+                    v.insert(l);
+                }
+            }
+        }
+    }
+
+    /// A session's Claude Code is gone. One stopped from outside sent no last
+    /// event: what it did or waited for is over, with its requests.
+    fn on_claude_ended(&mut self, pid: u32) {
+        self.claude_lives.remove(&pid);
+        for s in self.st.claude.process_ended(pid) {
+            let asks = self.st.asks.session_moved_on(&s.id);
+            self.settled(&asks);
+            pinfo!("claude: {} ended", if s.project.is_empty() { "Claude Code" } else { &s.project });
+        }
+        self.request_frame();
+    }
+
     /// A Claude Code session's event, from its hook: the session table, and
     /// a notice when one starts waiting or finishes.
     fn on_claude_message(&mut self, e: poni_core::claude_code::HookEvent) {
@@ -3019,9 +3055,10 @@ impl App {
         };
         self.settled(&settled);
         let change = self.st.claude.apply(e, self.st.now);
-        // A click on the notice brings the session's window forward: what it
-        // waits for here is answered there.
-        let window = self.st.claude.list().iter().find(|s| s.id == session).map_or(0, |s| s.window);
+        self.follow_claude();
+        // A click on the notice brings the session's window forward, at its chat:
+        // what it waits for here is answered there.
+        let (window, chat) = self.st.claude.list().iter().find(|s| s.id == session).map_or((0, 0), |s| (s.window, s.chat));
         // Only the rare changes are logged (hooks run on every tool call).
         if change != Change::None {
             pinfo!("claude: {project} {}", if change == Change::NowWaiting { "waits" } else { "finished" });
@@ -3030,8 +3067,8 @@ impl App {
         // too, but only for a few seconds, then the island hides again.
         let over_fullscreen = self.fullscreen_on && change != Change::None;
         match change {
-            Change::NowWaiting => self.st.notify(Icon::Ai, activities::CLAUDE_ORANGE, "Claude is waiting", project, 6.0, Some(NoticeAction::FocusClaude(window))),
-            Change::NowDone => self.st.notify(Icon::Ai, palette::GREEN, "Claude finished", project, 4.0, Some(NoticeAction::FocusClaude(window))),
+            Change::NowWaiting => self.st.notify(Icon::Ai, activities::CLAUDE_ORANGE, "Claude is waiting", project, 6.0, Some(NoticeAction::FocusClaude(window, chat))),
+            Change::NowDone => self.st.notify(Icon::Ai, palette::GREEN, "Claude finished", project, 4.0, Some(NoticeAction::FocusClaude(window, chat))),
             Change::None => {}
         }
         if over_fullscreen {
@@ -4196,11 +4233,7 @@ impl App {
                     self.collapse();
                     self.show_ask(id);
                 }
-                Command::FocusClaude(w) => {
-                    if !shell::focus_window(w) {
-                        shell::open_claude_app();
-                    }
-                }
+                Command::FocusClaude(w, chat) => shell::go_to_claude(w, chat),
                 Command::SetAutostart(on) => {
                     self.st.ui.autostart = Some(on);
                     crate::autostart::report(self.sink.clone(), Some(on));
@@ -4659,5 +4692,5 @@ mod tests {
 /// A Claude Code notice (a session waits or finished): hover doesn't open
 /// the island over it, so it can be clicked while it shows.
 fn is_claude_notice(n: &Notice) -> bool {
-    matches!(n.action, Some(NoticeAction::FocusClaude(_)) | Some(NoticeAction::OpenPage(PageKind::Claude)))
+    matches!(n.action, Some(NoticeAction::FocusClaude(..)) | Some(NoticeAction::OpenPage(PageKind::Claude)))
 }

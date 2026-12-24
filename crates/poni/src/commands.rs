@@ -118,8 +118,9 @@ pub enum Command {
     /// Play sound on this output device (the music page's list).
     SetOutput(String),
     /// The Claude tab's row: bring the session's window forward (a number,
-    /// `claude_code::Session::window`), or open the Claude app without one.
-    FocusClaude(u64),
+    /// `claude_code::Session::window`) at its chat, or open the Claude app
+    /// without one.
+    FocusClaude(u64, u128),
     /// The person's answer to a permission request (`AppState::asks`).
     AnswerAsk(u64, poni_core::claude_ask::Answer),
     /// Show a permission request's card again.

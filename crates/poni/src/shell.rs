@@ -121,12 +121,27 @@ pub fn open_app(app_id: &str) {
 /// the AI tab's Sign in, used once the app's settings are on this PC, so
 /// the link has the app to go to. It signs Claude Code in.
 pub fn open_claude_app() {
-    run("open", || {
-        let r = unsafe { ShellExecuteW(None, w!("open"), w!("claude://"), None, None, SW_SHOWNORMAL) };
+    open_claude_at(0);
+}
+
+/// The Claude app at one chat (`claude_code::chat_link`); 0: wherever it is.
+fn open_claude_at(chat: u128) {
+    run("open", move || {
+        let link = HSTRING::from(poni_core::claude_code::chat_link(chat));
+        let r = unsafe { ShellExecuteW(None, w!("open"), &link, None, None, SW_SHOWNORMAL) };
         if (r.0 as isize) <= 32 {
             crate::pwarn!("open failed ({}): claude://", r.0 as isize);
         }
     });
+}
+
+/// To a Claude Code session: its window comes forward, and the Claude app
+/// turns to its chat. A terminal's session has a window only.
+pub fn go_to_claude(window: u64, chat: u128) {
+    // The window first: the click lets this process hand the foreground on.
+    if !focus_window(window) || chat != 0 {
+        open_claude_at(chat);
+    }
 }
 
 /// Bring a top-level window forward (restored if minimized). False when it

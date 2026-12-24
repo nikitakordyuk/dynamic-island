@@ -88,30 +88,40 @@ pub fn hook_main() -> i32 {
     let mut buf = Vec::new();
     let _ = io::stdin().take(STDIN_MAX).read_to_end(&mut buf);
     if let Some(mut e) = claude_code::from_hook_input(&buf) {
-        // Its window only on the rare events: a tool call stays quick.
-        if matches!(e.kind, claude_code::Kind::Start | claude_code::Kind::Prompt) {
-            e.window = session_window();
+        // Its window and process only on the rare events: a tool call stays quick.
+        use claude_code::Kind;
+        if matches!(e.kind, Kind::Start | Kind::Prompt | Kind::Waiting) {
+            let above = above(std::process::id());
+            e.process = claude_among(&above);
+            if e.kind != Kind::Waiting {
+                e.window = session_window(&above);
+            }
         }
+        e.chat = chat();
         send(&claude_code::encode(&e));
     }
     0
 }
 
-/// The window this session runs in: the nearest process up the chain
-/// (Claude Code, its shell, the terminal or the Claude app) that has a
-/// visible top-level window of its own. 0 when none is found (a classic
-/// console, whose window is conhost's).
-fn session_window() -> u64 {
+/// The Claude app's chat this session is, which the app tells its processes;
+/// 0 in a terminal.
+pub fn chat() -> u128 {
+    std::env::var(claude_code::CHAT_ENV).map_or(0, |n| claude_code::chat_of(&n))
+}
+
+/// The processes above `pid`, the nearest first, with their exe names in
+/// lower case.
+fn above(pid: u32) -> Vec<(u32, String)> {
     use std::collections::HashMap;
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS};
-    let mut parent: HashMap<u32, u32> = HashMap::new();
+    let mut all: HashMap<u32, (u32, [u16; 260])> = HashMap::new();
     unsafe {
-        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return 0 };
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return Vec::new() };
         let mut e = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
         if Process32FirstW(snap, &mut e).is_ok() {
             loop {
-                parent.insert(e.th32ProcessID, e.th32ParentProcessID);
+                all.insert(e.th32ProcessID, (e.th32ParentProcessID, e.szExeFile));
                 if Process32NextW(snap, &mut e).is_err() {
                     break;
                 }
@@ -119,17 +129,35 @@ fn session_window() -> u64 {
         }
         let _ = CloseHandle(snap);
     }
-    let mut pid = std::process::id();
-    for _ in 0..16 {
-        match parent.get(&pid) {
-            Some(&pp) if pp != 0 && pp != pid => pid = pp,
-            _ => break,
-        }
-        if let Some(w) = window_of(pid) {
-            return w;
-        }
+    let mut out: Vec<(u32, String)> = Vec::new();
+    let mut at = pid;
+    while let Some(&(up, _)) = all.get(&at).filter(|(up, _)| *up != 0 && *up != at && out.len() < 16) {
+        // A parent that is gone already ends the chain.
+        let Some((_, name)) = all.get(&up) else { break };
+        let len = name.iter().position(|&c| c == 0).unwrap_or(name.len());
+        out.push((up, String::from_utf16_lossy(&name[..len]).to_lowercase()));
+        at = up;
     }
-    0
+    out
+}
+
+/// The Claude Code among them: its own exe, or Node running it. The nearest,
+/// as one session may start another. 0: none.
+fn claude_among(above: &[(u32, String)]) -> u32 {
+    above.iter().find(|(_, exe)| exe == "claude.exe" || exe == "node.exe").map_or(0, |(pid, _)| *pid)
+}
+
+/// The Claude Code process above a running hook; 0 when none is found.
+pub fn claude_above(hook: u32) -> u32 {
+    claude_among(&above(hook))
+}
+
+/// The window this session runs in: the nearest process up the chain
+/// (Claude Code, its shell, the terminal or the Claude app) that has a
+/// visible top-level window of its own. 0 when none is found (a classic
+/// console, whose window is conhost's).
+fn session_window(above: &[(u32, String)]) -> u64 {
+    above.iter().find_map(|(pid, _)| window_of(*pid)).unwrap_or(0)
 }
 
 /// A visible, unowned, titled top-level window of process `pid`.

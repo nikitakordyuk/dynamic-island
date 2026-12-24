@@ -17,6 +17,8 @@ use serde_json::{json, Map, Value};
 pub const COPYDATA_ID: usize = 0x4449_434C;
 /// The longest message the island reads.
 pub const MESSAGE_MAX: usize = 2048;
+/// Where the Claude app puts a chat's name for the chat's processes.
+pub const CHAT_ENV: &str = "CLAUDE_CODE_HOST_SESSION_ID";
 /// The exe's flag for hook mode; also how our hook entries are recognised.
 pub const HOOK_ARG: &str = "--claude-hook";
 /// The exe's flag for the hook that waits for the person's answer to a
@@ -94,6 +96,11 @@ pub struct HookEvent {
     /// The window the session runs in (a terminal, the Claude app), as a
     /// number; 0 when unknown. Hook mode finds it on `Start` and `Prompt`.
     pub window: u64,
+    /// The session's Claude Code process; 0 when unknown. Hook mode finds it
+    /// on `Start`, `Prompt` and `Waiting`.
+    pub process: u32,
+    /// Its chat in the Claude app ([`chat_of`]); 0 for a terminal's session.
+    pub chat: u128,
     /// Which tool call ran (`Tool`), as [`call_hash`]; 0 otherwise.
     pub call: u64,
 }
@@ -202,12 +209,36 @@ pub fn from_hook_input(stdin: &[u8]) -> Option<HookEvent> {
         (Kind::Tool, Some(t)) => call_hash(t, v.get("tool_input").unwrap_or(&Value::Null)),
         _ => 0,
     };
-    Some(HookEvent { session: cut(session, SESSION_MAX), project, kind, detail, window: 0, call })
+    Some(HookEvent { session: cut(session, SESSION_MAX), project, kind, detail, window: 0, process: 0, chat: 0, call })
+}
+
+/// The Claude app's own number for a chat, `local_` and a UUID, as it gives it
+/// to the processes of that chat in [`CHAT_ENV`]. 0: anything else. Kept as a
+/// number, so nothing but a chat can get into [`chat_link`].
+pub fn chat_of(name: &str) -> u128 {
+    let Some(uuid) = name.strip_prefix("local_") else { return 0 };
+    let dashes = uuid.len() == 36 && uuid.bytes().enumerate().all(|(i, b)| if matches!(i, 8 | 13 | 18 | 23) { b == b'-' } else { b.is_ascii_hexdigit() });
+    if dashes { u128::from_str_radix(&uuid.replace('-', ""), 16).unwrap_or(0) } else { 0 }
+}
+
+/// [`chat_of`] back to the app's name; empty for 0.
+fn chat_name(chat: u128) -> String {
+    if chat == 0 {
+        return String::new();
+    }
+    let h = format!("{chat:032x}");
+    format!("local_{}-{}-{}-{}-{}", &h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..])
+}
+
+/// The link that opens the Claude app at `chat` (the one the app itself gives
+/// for a chat); without a chat, just the app.
+pub fn chat_link(chat: u128) -> String {
+    if chat == 0 { "claude://".into() } else { format!("claude://claude.ai/epitaxy/{}", chat_name(chat)) }
 }
 
 /// The message hook mode sends: `{"v":1,"s":…,"p":…,"k":…}`.
 pub fn encode(e: &HookEvent) -> Vec<u8> {
-    json!({"v": 1, "s": e.session, "p": e.project, "k": e.kind.code(), "d": e.detail, "w": e.window, "c": e.call}).to_string().into_bytes()
+    json!({"v": 1, "s": e.session, "p": e.project, "k": e.kind.code(), "d": e.detail, "w": e.window, "o": e.process, "h": chat_name(e.chat), "c": e.call}).to_string().into_bytes()
 }
 
 /// The message that a permission request waits behind the pipe `token`.
@@ -242,8 +273,10 @@ pub fn parse_message(bytes: &[u8]) -> Option<HookEvent> {
     let kind = Kind::from_code(v.get("k")?.as_str()?)?;
     let detail = cut(v.get("d").and_then(Value::as_str).unwrap_or(""), DETAIL_MAX);
     let window = v.get("w").and_then(Value::as_u64).unwrap_or(0);
+    let process = v.get("o").and_then(Value::as_u64).and_then(|p| u32::try_from(p).ok()).unwrap_or(0);
+    let chat = v.get("h").and_then(Value::as_str).map_or(0, chat_of);
     let call = v.get("c").and_then(Value::as_u64).unwrap_or(0);
-    Some(HookEvent { session: cut(session, SESSION_MAX), project: cut(project, PROJECT_MAX), kind, detail, window, call })
+    Some(HookEvent { session: cut(session, SESSION_MAX), project: cut(project, PROJECT_MAX), kind, detail, window, process, chat, call })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -264,6 +297,10 @@ pub struct Session {
     pub action: String,
     /// Its window (`HookEvent::window`); 0 when unknown.
     pub window: u64,
+    /// Its Claude Code process (`HookEvent::process`); 0 when unknown.
+    pub process: u32,
+    /// Its chat in the Claude app (`HookEvent::chat`); 0 when it has none.
+    pub chat: u128,
     pub state: State,
     /// When `state` last changed (the tab's "2 min ago").
     pub changed_at: f64,
@@ -308,12 +345,18 @@ impl Sessions {
         };
         let prev = old.as_ref().map(|s| s.state);
         let prev_seen = old.as_ref().map_or(f64::NEG_INFINITY, |s| s.seen_at);
-        let mut s = old.unwrap_or(Session { id: e.session, project: String::new(), task: String::new(), action: String::new(), window: 0, state, changed_at: now, seen_at: now });
+        let mut s = old.unwrap_or(Session { id: e.session, project: String::new(), task: String::new(), action: String::new(), window: 0, process: 0, chat: 0, state, changed_at: now, seen_at: now });
         if !e.project.is_empty() {
             s.project = e.project;
         }
         if e.window != 0 {
             s.window = e.window;
+        }
+        if e.process != 0 {
+            s.process = e.process;
+        }
+        if e.chat != 0 {
+            s.chat = e.chat;
         }
         match e.kind {
             Kind::Prompt => {
@@ -373,6 +416,19 @@ impl Sessions {
             })
             .flatten()
             .reduce(f64::min)
+    }
+
+    /// The Claude Code processes to follow: those of sessions not finished.
+    pub fn processes(&self) -> impl Iterator<Item = u32> + '_ {
+        self.list.iter().filter(|s| s.state != State::Done && s.process != 0).map(|s| s.process)
+    }
+
+    /// Process `pid` is gone: its unfinished sessions go too, and are given
+    /// back. A finished one stays: its row still leads to its chat.
+    pub fn process_ended(&mut self, pid: u32) -> Vec<Session> {
+        let (gone, left) = std::mem::take(&mut self.list).into_iter().partition(|s| pid != 0 && s.process == pid && s.state != State::Done);
+        self.list = left;
+        gone
     }
 
     pub fn list(&self) -> &[Session] {
@@ -533,7 +589,7 @@ mod tests {
     }
 
     fn ev(kind: Kind) -> HookEvent {
-        HookEvent { session: "abc".into(), project: "island".into(), kind, detail: String::new(), window: 0, call: 0 }
+        HookEvent { session: "abc".into(), project: "island".into(), kind, detail: String::new(), window: 0, process: 0, chat: 0, call: 0 }
     }
 
     #[test]
@@ -591,13 +647,53 @@ mod tests {
         }
         let with = HookEvent { detail: "Editing app.rs".into(), window: 0x1_0042, ..ev(Kind::Doing) };
         assert_eq!(parse_message(&encode(&with)), Some(with));
-        let long = HookEvent { session: "é".repeat(500), project: "ж".repeat(500), kind: Kind::Stop, detail: String::new(), window: 0, call: 0 };
+        let long = HookEvent { session: "é".repeat(500), project: "ж".repeat(500), kind: Kind::Stop, detail: String::new(), window: 0, process: 0, chat: 0, call: 0 };
         let back = parse_message(&encode(&from_hook_input(&serde_json::to_vec(&json!({"session_id": long.session, "cwd": long.project, "hook_event_name": "Stop"})).unwrap()).unwrap())).unwrap();
         assert_eq!((back.session.chars().count(), back.project.chars().count()), (SESSION_MAX, PROJECT_MAX));
         for bad in [&b""[..], b"nope", br#"{"s":"a","k":"stop"}"#, br#"{"v":0,"s":"a","k":"stop"}"#, br#"{"v":1,"s":"","k":"stop"}"#, br#"{"v":1,"s":"a","k":"dance"}"#] {
             assert_eq!(parse_message(bad), None);
         }
         assert_eq!(parse_message(&vec![b' '; MESSAGE_MAX + 1]), None);
+    }
+
+    #[test]
+    fn a_chat_is_a_number_or_nothing() {
+        let name = "local_04ad2113-6e40-4979-bde0-11244608cf55";
+        let chat = chat_of(name);
+        assert_eq!(chat_link(chat), format!("claude://claude.ai/epitaxy/{name}"));
+        assert_eq!(chat_link(0), "claude://");
+        for bad in ["", "local_", "04ad2113-6e40-4979-bde0-11244608cf55", "local_../../login?x=1", "local_04ad2113-6e40-4979-bde0-11244608cf5é", "local_04ad21136e404979bde011244608cf55", "local_+4ad2113-6e40-4979-bde0-11244608cf55"] {
+            assert_eq!(chat_of(bad), 0, "{bad}");
+        }
+        let with = HookEvent { chat, ..ev(Kind::Stop) };
+        assert_eq!(parse_message(&encode(&with)), Some(with.clone()));
+        // Later events without it keep it.
+        let mut s = Sessions::default();
+        s.apply(with, 0.0);
+        s.apply(ev(Kind::Prompt), 1.0);
+        assert_eq!(s.list()[0].chat, chat);
+    }
+
+    #[test]
+    fn a_stopped_process_takes_its_unfinished_sessions() {
+        let mut s = Sessions::default();
+        let of = |id: &str, kind, process| HookEvent { session: id.into(), process, ..ev(kind) };
+        assert_eq!(parse_message(&encode(&of("a", Kind::Prompt, 70))), Some(of("a", Kind::Prompt, 70)));
+        s.apply(of("asks", Kind::Prompt, 70), 0.0);
+        s.apply(of("asks", Kind::Waiting, 0), 1.0);
+        s.apply(of("done", Kind::Prompt, 71), 1.0);
+        s.apply(of("done", Kind::Stop, 0), 2.0);
+        s.apply(of("other", Kind::Waiting, 72), 2.0);
+        s.apply(of("unknown", Kind::Waiting, 0), 2.0);
+        assert_eq!(s.processes().collect::<Vec<_>>(), [72, 70], "a finished one isn't followed");
+        assert_eq!(s.waiting().1, 3);
+        assert_eq!(s.process_ended(70).iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["asks"]);
+        assert!(s.process_ended(71).is_empty());
+        assert!(s.process_ended(0).is_empty());
+        assert_eq!(s.list().iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["unknown", "other", "done"]);
+        // Resumed in a new process: the old one's end doesn't touch it.
+        s.apply(of("other", Kind::Start, 80), 3.0);
+        assert!(s.process_ended(72).is_empty());
     }
 
     #[test]
@@ -635,7 +731,7 @@ mod tests {
         assert_eq!(s.list()[0].window, 77, "a later event without a window keeps it");
         let w = s.waiting();
         assert_eq!((w.0.unwrap().task.as_str(), w.0.unwrap().action.as_str(), w.1), ("fix the cursor", "Claude needs your permission", 1));
-        s.apply(HookEvent { session: "x".into(), project: "other".into(), kind: Kind::Waiting, detail: String::new(), window: 0, call: 0 }, 9.0);
+        s.apply(HookEvent { session: "x".into(), project: "other".into(), kind: Kind::Waiting, detail: String::new(), window: 0, process: 0, chat: 0, call: 0 }, 9.0);
         assert_eq!((s.waiting().0.unwrap().project.as_str(), s.waiting().1), ("other", 2));
     }
 
@@ -643,11 +739,11 @@ mod tests {
     fn latest_first_and_capped() {
         let mut s = Sessions::default();
         for i in 0..(MAX_SESSIONS + 3) {
-            s.apply(HookEvent { session: i.to_string(), project: String::new(), kind: Kind::Prompt, detail: String::new(), window: 0, call: 0 }, i as f64);
+            s.apply(HookEvent { session: i.to_string(), project: String::new(), kind: Kind::Prompt, detail: String::new(), window: 0, process: 0, chat: 0, call: 0 }, i as f64);
         }
         assert_eq!(s.list().len(), MAX_SESSIONS);
         assert_eq!(s.list()[0].id, (MAX_SESSIONS + 2).to_string());
-        s.apply(HookEvent { session: "5".into(), project: String::new(), kind: Kind::Tool, detail: String::new(), window: 0, call: 0 }, 100.0);
+        s.apply(HookEvent { session: "5".into(), project: String::new(), kind: Kind::Tool, detail: String::new(), window: 0, process: 0, chat: 0, call: 0 }, 100.0);
         assert_eq!(s.list()[0].id, "5");
     }
 

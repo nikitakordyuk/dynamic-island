@@ -121,7 +121,7 @@ pub enum NoticeAction {
     OpenApp(String),
     /// Bring a Claude Code session's window forward (its number; 0: open
     /// the Claude app). The island stays closed.
-    FocusClaude(u64),
+    FocusClaude(u64, u128),
 }
 
 /// A one-click action shown as a small pill inside a notice (doesn't expand).

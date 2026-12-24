@@ -69,7 +69,7 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
     let mut review = None;
     for (i, s) in list.iter().take(MAX_ROWS).enumerate() {
         let r = Rect::new(area.x, area.y + i as f32 * ROW_H, area.w, ROW_H);
-        // The whole row is a button: the session's window comes forward.
+        // The whole row is a button: the session's window comes forward, at its chat.
         // The wash spans the whole row but a hair at each edge, so the
         // third line's descenders stay inside it.
         let wash_r = Rect::new(r.x - ROW_BLEED, r.y + 1.0, r.w + 2.0 * ROW_BLEED, r.h - 2.0);
@@ -79,7 +79,7 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
             ui.c.fill_rrect(wash_r, 10.0, wash);
         }
         if resp.clicked {
-            open = Some(s.window);
+            open = Some((s.window, s.chat));
         }
         row(ui, st, s, r);
         // Its permission request: the card again.
@@ -98,8 +98,8 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
     }
     if let Some(id) = review {
         st.cmd(Command::ReviewAsk(id));
-    } else if let Some(w) = open {
-        st.cmd(Command::FocusClaude(w));
+    } else if let Some((w, chat)) = open {
+        st.cmd(Command::FocusClaude(w, chat));
     }
 }
 
